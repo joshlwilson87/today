@@ -8,8 +8,8 @@ data class Term(val start: LocalDate, val end: LocalDate)
 data class SchoolCalendar(val id: String, val terms: List<Term>, val exclusions: Set<LocalDate> = emptySet()) {
  fun contains(day: LocalDate) = day !in exclusions && terms.any { day >= it.start && day <= it.end }
 }
-data class Reminder(val title: String, val start: LocalDate, val id: String = UUID.randomUUID().toString(), val frequency: Frequency = Frequency.ONCE, val interval: Int = 1, val weekdays: Set<DayOfWeek> = setOf(start.dayOfWeek), val end: LocalDate? = null, val advance: Int = 0, val duration: Int = 1, val calendarId: String? = null, val paused: Boolean = false, val resume: LocalDate? = null, val skipped: Set<LocalDate> = emptySet(), val extras: Set<LocalDate> = emptySet()) {
- init { require(title.isNotBlank() && id.isNotBlank() && interval in 1..365 && advance in 0..365 && duration in 1..365 && (end == null || end >= start) && (frequency != Frequency.WEEKLY || weekdays.isNotEmpty())) }
+data class Reminder(val title: String, val start: LocalDate, val id: String = UUID.randomUUID().toString(), val frequency: Frequency = Frequency.ONCE, val interval: Int = 1, val weekdays: Set<DayOfWeek> = setOf(start.dayOfWeek), val end: LocalDate? = null, val advance: Int = 0, val duration: Int = 1, val calendarId: String? = null, val paused: Boolean = false, val resume: LocalDate? = null, val skipped: Set<LocalDate> = emptySet(), val extras: Set<LocalDate> = emptySet(), val monthlyOrdinal: Int? = null, val monthlyWeekday: DayOfWeek = start.dayOfWeek) {
+ init { require((monthlyOrdinal == null || monthlyOrdinal in 1..5 || monthlyOrdinal == -1) && title.isNotBlank() && id.isNotBlank() && interval in 1..365 && advance in 0..365 && duration in 1..365 && (end == null || end >= start) && (frequency != Frequency.WEEKLY || weekdays.isNotEmpty())) }
  fun occurs(day: LocalDate, calendars: Map<String, SchoolCalendar> = emptyMap()): Boolean {
   if (paused || (resume != null && day < resume) || day in skipped) return false
   if (day in extras) return true
@@ -19,7 +19,7 @@ data class Reminder(val title: String, val start: LocalDate, val id: String = UU
    Frequency.ONCE -> day == start
    Frequency.DAILY -> ChronoUnit.DAYS.between(start,day) % interval == 0L
    Frequency.WEEKLY -> day.dayOfWeek in weekdays && ChronoUnit.WEEKS.between(start.minusDays((start.dayOfWeek.value-1).toLong()),day.minusDays((day.dayOfWeek.value-1).toLong())) % interval == 0L
-   Frequency.MONTHLY -> ChronoUnit.MONTHS.between(YearMonth.from(start),YearMonth.from(day)) % interval == 0L && day.dayOfMonth == minOf(start.dayOfMonth,day.lengthOfMonth())
+   Frequency.MONTHLY -> ChronoUnit.MONTHS.between(YearMonth.from(start),YearMonth.from(day)) % interval == 0L && (if(monthlyOrdinal==null) day.dayOfMonth == minOf(start.dayOfMonth,day.lengthOfMonth()) else day.dayOfWeek==monthlyWeekday && (if(monthlyOrdinal == -1) day.plusWeeks(1).month!=day.month else (day.dayOfMonth-1)/7+1==monthlyOrdinal))
    Frequency.YEARLY -> (day.year-start.year)%interval == 0 && day.month == start.month && day.dayOfMonth == minOf(start.dayOfMonth,day.lengthOfMonth())
   }
  }
