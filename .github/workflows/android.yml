@@ -69,6 +69,39 @@ jobs:
           rm -f "$APK.aligned"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | tee apk-badging.txt
           if grep -q "application-debuggable" apk-badging.txt; then echo "Debuggable APK rejected"; exit 1; fi
+      - name: Audit effective APK permissions
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/release/app-release-unsigned.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$APK" | tee apk-permissions.txt
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          text = Path("apk-permissions.txt").read_text()
+          allowed = {
+              "android.permission.POST_NOTIFICATIONS",
+              "android.permission.RECEIVE_BOOT_COMPLETED",
+              "android.permission.SCHEDULE_EXACT_ALARM",
+              "android.permission.INTERNET",
+              "android.permission.REQUEST_INSTALL_PACKAGES",
+              "com.today.reminders.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+          }
+          actual = set(re.findall(r"uses-permission(?:-sdk-23)?: name='([^']+)'", text))
+          assert "android.permission.INTERNET" in actual, "Permission extraction failed"
+          unexpected = actual - allowed
+          if unexpected:
+              raise SystemExit("Unexpected permissions: " + ", ".join(sorted(unexpected)))
+          PY
+      - name: Record runtime dependencies
+        run: bash ./gradlew :app:dependencies --configuration releaseRuntimeClasspath > release-dependencies.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-security-evidence
+          path: |
+            apk-badging.txt
+            apk-permissions.txt
+            release-dependencies.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
