@@ -113,6 +113,7 @@ object Updates {
             require(expected.isNotEmpty() && actual == expected) { "Update signing key differs" }
         } finally { file.delete() }
         val installer = context.packageManager.packageInstaller
+        require(installer.mySessions.none { it.appPackageName == context.packageName }) { "An update installation is already pending" }
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(context.packageName)
         if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
@@ -142,7 +143,14 @@ class UpdateResult : BroadcastReceiver() {
             val confirmation = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
             confirmation?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         } else if (status != PackageInstaller.STATUS_SUCCESS) {
-            android.widget.Toast.makeText(context, "Update not installed. Please try again.", android.widget.Toast.LENGTH_LONG).show()
+            val message = when (status) {
+                PackageInstaller.STATUS_FAILURE_ABORTED -> "Update cancelled. You can try again later."
+                PackageInstaller.STATUS_FAILURE_BLOCKED -> "Android blocked this update. Review the security warning before continuing."
+                PackageInstaller.STATUS_FAILURE_STORAGE -> "Not enough storage to install the update."
+                PackageInstaller.STATUS_FAILURE_CONFLICT -> "Update conflicts with the installed app."
+                else -> "Update not installed. Please try again."
+            }
+            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
         }
     }
 }
@@ -162,7 +170,7 @@ class UpdateActivity : Activity() {
                 label.text = "Allow Today to install updates, then return and tap Install update."
             } else {
                 button.isEnabled = false; label.text = "Downloading and verifying update…"
-                Thread { val result = runCatching { Updates.install(this) }; runOnUiThread { label.text = if(result.isSuccess) "Confirm installation when prompted." else "Update could not be installed. Try again."; button.isEnabled = true } }.start()
+                Thread { val result = runCatching { Updates.install(this) }; runOnUiThread { label.text = if(result.isSuccess) "Confirm installation when prompted." else "Update could not be installed. Check whether an installation is already pending, then try again."; button.isEnabled = result.isFailure } }.start()
             }
         }
     }
