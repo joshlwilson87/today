@@ -21,6 +21,18 @@ object Updates {
                 .setPersisted(true).build())
     }
     private fun read(name: String, limit: Int): ByteArray {
+        var failure: java.io.IOException? = null
+        for (attempt in 0..2) {
+            try { return readOnce(name, limit) }
+            catch (e: java.io.IOException) {
+                if (e is javax.net.ssl.SSLException || Thread.currentThread().isInterrupted) throw e
+                failure = e
+                if (attempt < 2) Thread.sleep(500L * (attempt + 1))
+            }
+        }
+        throw failure ?: java.io.IOException("Update download failed")
+    }
+    private fun readOnce(name: String, limit: Int): ByteArray {
         require(name == "update.json" || name == "today.apk")
         var url = URL(ROOT + name)
         var connection: HttpURLConnection? = null
@@ -29,13 +41,16 @@ object Updates {
             val next = url.openConnection() as HttpURLConnection
             next.instanceFollowRedirects = false
             next.connectTimeout = 15000; next.readTimeout = 30000
-            if (next.responseCode in listOf(301, 302, 303, 307, 308)) {
+            val status = try { next.responseCode } catch (e: Exception) { next.disconnect(); throw e }
+            if (status in listOf(301, 302, 303, 307, 308)) {
                 try { url = URL(url, next.getHeaderField("Location") ?: error("Missing redirect")) } finally { next.disconnect() }
             } else { connection = next; break }
         }
         val c = connection ?: error("Too many redirects")
         try {
-            require(c.responseCode == 200)
+            val status = c.responseCode
+            if (status == 408 || status == 429 || status in 500..599) throw java.io.IOException("Temporary update server error: $status")
+            require(status == 200)
             require(c.contentLengthLong <= limit)
             return c.inputStream.use { input ->
                 val out = java.io.ByteArrayOutputStream()
@@ -46,6 +61,7 @@ object Updates {
                     require(out.size() + n <= limit)
                     out.write(buffer, 0, n)
                 }
+                if (c.contentLengthLong >= 0 && out.size().toLong() != c.contentLengthLong) throw java.io.EOFException("Incomplete update download")
                 out.toByteArray()
             }
         } finally { c.disconnect() }
