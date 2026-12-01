@@ -42,7 +42,7 @@ jobs:
       - name: Compile APK
         run: |
           set -o pipefail
-          bash ./gradlew :app:assembleDebug :app:testDebugUnitTest --stacktrace 2>&1 | tee build.log
+          bash ./gradlew :app:assembleRelease :app:testReleaseUnitTest --stacktrace 2>&1 | tee build.log
       - name: Apply persistent signing
         env:
           KEYSTORE_B64: ${{ secrets.TODAY_KEYSTORE_B64 }}
@@ -53,18 +53,22 @@ jobs:
           set -euo pipefail
           if [ -z "$KEYSTORE_B64" ]; then
             if [ "$CHANNEL" = approved ]; then echo 'Approved builds require persistent signing'; exit 1; fi
-            echo 'Experimental build uses temporary debug signing'; exit 0
+            echo 'Release builds require persistent signing'; exit 1
           fi
           if [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then echo "Signing passwords missing"; exit 1; fi
           umask 077
           KEYSTORE="$RUNNER_TEMP/today.jks"
           trap 'rm -f "$KEYSTORE"' EXIT
           printf '%s' "$KEYSTORE_B64" | base64 -d > "$KEYSTORE"
-          APK=app/build/outputs/apk/debug/app-debug.apk
+          APK=app/build/outputs/apk/release/app-release-unsigned.apk
           SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          "$SIGNER" sign --ks "$KEYSTORE" --ks-key-alias today --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$APK.signed" "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -f -P 16 4 "$APK" "$APK.aligned"
+          "$SIGNER" sign --ks "$KEYSTORE" --ks-key-alias today --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$APK.signed" "$APK.aligned"
           "$SIGNER" verify --verbose --print-certs "$APK.signed"
           mv "$APK.signed" "$APK"
+          rm -f "$APK.aligned"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | tee apk-badging.txt
+          if grep -q "application-debuggable" apk-badging.txt; then echo "Debuggable APK rejected"; exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -73,7 +77,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: today-${{ (github.event_name == 'workflow_dispatch' && inputs.channel == 'approved' || github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release(today):')) && 'approved' || 'experimental' }}
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
       - name: Publish approved release
         if: github.event_name == 'workflow_dispatch' && inputs.channel == 'approved' || github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release(today):')
@@ -81,7 +85,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cp app/build/outputs/apk/debug/app-debug.apk today.apk
+          cp app/build/outputs/apk/release/app-release-unsigned.apk today.apk
           sha256sum today.apk > today.apk.sha256
           printf '{"versionCode":%s,"sha256":"%s"}\n' "$((100 + GITHUB_RUN_NUMBER))" "$(sha256sum today.apk | cut -d ' ' -f1)" > update.json
           gh release create "approved-${GITHUB_RUN_NUMBER}" today.apk today.apk.sha256 update.json --title "Today approved ${GITHUB_RUN_NUMBER}" --notes "Approved update" --latest --target "$GITHUB_SHA"
