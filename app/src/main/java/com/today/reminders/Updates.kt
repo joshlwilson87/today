@@ -21,10 +21,22 @@ object Updates {
                 .setPersisted(true).build())
     }
     private fun read(name: String, limit: Int): ByteArray {
-        val c = URL(ROOT + name).openConnection() as HttpURLConnection
-        c.connectTimeout = 15000; c.readTimeout = 30000
+        require(name == "update.json" || name == "today.apk")
+        var url = URL(ROOT + name)
+        var connection: HttpURLConnection? = null
+        for (hop in 0 until 6) {
+            require(url.protocol == "https" && (url.host == "github.com" || url.host == "release-assets.githubusercontent.com" || url.host == "objects.githubusercontent.com")) { "Unexpected update host" }
+            val next = url.openConnection() as HttpURLConnection
+            next.instanceFollowRedirects = false
+            next.connectTimeout = 15000; next.readTimeout = 30000
+            if (next.responseCode in listOf(301, 302, 303, 307, 308)) {
+                try { url = URL(url, next.getHeaderField("Location") ?: error("Missing redirect")) } finally { next.disconnect() }
+            } else { connection = next; break }
+        }
+        val c = connection ?: error("Too many redirects")
         try {
             require(c.responseCode == 200)
+            require(c.contentLengthLong <= limit)
             return c.inputStream.use { input ->
                 val out = java.io.ByteArrayOutputStream()
                 val buffer = ByteArray(16384)
