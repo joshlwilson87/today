@@ -112,6 +112,15 @@ jobs:
           name: today-${{ (github.event_name == 'workflow_dispatch' && inputs.channel == 'approved' || github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release(today):')) && 'approved' || 'experimental' }}
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+      - name: Publish isolated release candidate
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'candidate(today):')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cp app/build/outputs/apk/release/app-release-unsigned.apk today-candidate.apk
+          sha256sum today-candidate.apk > today-candidate.apk.sha256
+          gh release create "candidate-${GITHUB_RUN_NUMBER}" today-candidate.apk today-candidate.apk.sha256 --prerelease --latest=false --title "Today release candidate ${GITHUB_RUN_NUMBER}" --notes "Device and Play Protect validation only. Not distributed through the automatic updater." --target "$GITHUB_SHA"
       - name: Publish approved release
         if: github.event_name == 'workflow_dispatch' && inputs.channel == 'approved' || github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release(today):')
         env:
