@@ -72,4 +72,40 @@ class ScheduleTest {
   assertTrue(r.archived(date.plusDays(2)))
   assertFalse(r.carryTo(date.plusDays(3)).archived(date.plusDays(2)))
  }
+
+ @Test fun monthlyOrdinalAndInterval() {
+  val r=Reminder("Meeting",d("2026-01-13"),frequency=Frequency.MONTHLY,interval=2,monthlyOrdinal=2,monthlyWeekday=DayOfWeek.TUESDAY)
+  assertTrue(r.occurs(d("2026-01-13")))
+  assertFalse(r.occurs(d("2026-02-10")))
+  assertTrue(r.occurs(d("2026-03-10")))
+  assertFalse(r.occurs(d("2026-03-17")))
+ }
+ @Test fun lastAndFifthWeekday() {
+  val r=Reminder("Friday",d("2026-01-30"),frequency=Frequency.MONTHLY,monthlyOrdinal=-1,monthlyWeekday=DayOfWeek.FRIDAY)
+  assertTrue(r.occurs(d("2026-02-27")))
+  assertFalse(r.occurs(d("2026-02-20")))
+  val fifth=r.copy(monthlyOrdinal=5)
+  assertFalse(fifth.occurs(d("2026-02-27")))
+  assertTrue(fifth.occurs(d("2026-05-29")))
+ }
+ @Test fun multipleWeekdaysEveryThreeWeeks() {
+  val r=Reminder("Routine",d("2026-12-02"),frequency=Frequency.WEEKLY,interval=3,weekdays=setOf(DayOfWeek.MONDAY,DayOfWeek.WEDNESDAY))
+  assertFalse(r.occurs(d("2026-11-30")))
+  assertTrue(r.occurs(d("2026-12-02")))
+  assertFalse(r.occurs(d("2026-12-09")))
+  assertTrue(r.occurs(d("2026-12-21")))
+  assertTrue(r.occurs(d("2026-12-23")))
+ }
+ @Test fun missingSchoolCalendarAndExplicitCarry() {
+  val r=Reminder("School",d("2026-12-01"),frequency=Frequency.DAILY,calendarId="missing")
+  assertFalse(r.visible(r.start))
+  assertTrue(r.carryTo(r.start).visible(r.start))
+ }
+ @Test fun endDateAndTrailingVisibility() {
+  val r=Reminder("Routine",d("2026-12-01"),frequency=Frequency.DAILY,end=d("2026-12-03"),duration=3)
+  assertFalse(r.occurs(d("2026-12-04")))
+  assertTrue(r.visible(d("2026-12-05")))
+  assertFalse(r.visible(d("2026-12-06")))
+  assertTrue(r.archived(d("2026-12-06")))
+ }
 }
