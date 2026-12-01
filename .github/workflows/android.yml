@@ -14,7 +14,7 @@ on:
       - 'gradle.properties'
       - '.github/workflows/android.yml'
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -36,6 +36,9 @@ jobs:
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Set build version
+        run: |
+          sed -i "s/versionCode = 6/versionCode = $((100 + GITHUB_RUN_NUMBER))/" app/build.gradle.kts
       - name: Compile APK
         run: |
           set -o pipefail
@@ -71,3 +74,12 @@ jobs:
           name: today-${{ inputs.channel || 'experimental' }}
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+      - name: Publish approved release
+        if: github.event_name == 'workflow_dispatch' && inputs.channel == 'approved'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cp app/build/outputs/apk/debug/app-debug.apk today.apk
+          sha256sum today.apk > today.apk.sha256
+          gh release create "approved-${GITHUB_RUN_NUMBER}" today.apk today.apk.sha256 --title "Today approved ${GITHUB_RUN_NUMBER}" --notes "Approved update" --latest --target "$GITHUB_SHA"
