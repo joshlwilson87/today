@@ -82,4 +82,5 @@ jobs:
           set -euo pipefail
           cp app/build/outputs/apk/debug/app-debug.apk today.apk
           sha256sum today.apk > today.apk.sha256
-          gh release create "approved-${GITHUB_RUN_NUMBER}" today.apk today.apk.sha256 --title "Today approved ${GITHUB_RUN_NUMBER}" --notes "Approved update" --latest --target "$GITHUB_SHA"
+          printf '{"versionCode":%s,"sha256":"%s"}\n' "$((100 + GITHUB_RUN_NUMBER))" "$(sha256sum today.apk | cut -d ' ' -f1)" > update.json
+          gh release create "approved-${GITHUB_RUN_NUMBER}" today.apk today.apk.sha256 update.json --title "Today approved ${GITHUB_RUN_NUMBER}" --notes "Approved update" --latest --target "$GITHUB_SHA"
