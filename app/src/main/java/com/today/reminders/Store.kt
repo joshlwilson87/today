@@ -16,6 +16,8 @@ class Store(context: Context) {
  fun saveScripture(mode:String,translation:String,verses:String){prefs.edit().putString("scriptureMode",mode).putString("translation",translation).putString("verses_$translation",verses).remove("verses").apply()}
  fun verse(day:LocalDate,empty:Boolean):String? {if(scriptureMode()=="off" || (!empty && scriptureMode()!="always"))return null;val lines=verses().lines().filter{it.isNotBlank()};return if(lines.isEmpty()) "Psalm 46:10 · ${translation()}" else lines[Math.floorMod(day.toEpochDay(),lines.size.toLong()).toInt()] + " (${translation()})"}
  fun exportBackup():String { if(!prefs.contains("calendars")) saveCalendars(defaultCalendars()); return JSONObject().put("version",1).put("reminders",JSONArray(prefs.getString("reminders","[]"))).put("calendars",JSONArray(prefs.getString("calendars","[]"))).put("scriptureMode",scriptureMode()).put("translation",translation()).put("verses",verses()).put("verses_NIV",verses("NIV")).put("verses_ESV",verses("ESV")).toString(2) }
+ fun hasPreviousBackup() = prefs.contains("previousBackup")
+ fun undoRestore(){ val previous=prefs.getString("previousBackup",null) ?: error("No previous backup"); importBackup(previous) }
  fun importBackup(raw:String){
   require(raw.length <= 2_000_000); val o=JSONObject(raw); require(o.getInt("version")==1)
   val mode=o.optString("scriptureMode","quiet"); val translation=o.optString("translation","NIV")
@@ -26,6 +28,8 @@ class Store(context: Context) {
   require(items.all{it.calendarId==null || it.calendarId in calendars}); require(calendars.values.all{it.id.isNotBlank() && it.terms.all{t->t.start<=t.end}})
   val edit=prefs.edit().putString("reminders",r.toString()).putString("calendars",c.toString()).putString("scriptureMode",mode).putString("translation",translation).remove("verses")
   for(t in listOf("NIV","ESV")) edit.putString("verses_$t",o.optString("verses_$t",if(t==translation)o.optString("verses") else ""))
+  // Preserve the previous board atomically with the replacement.
+  edit.putString("previousBackup", exportBackup())
   check(edit.commit()) { "Backup write failed" }
  }
 }
