@@ -42,7 +42,7 @@ jobs:
       - name: Compile APK
         run: |
           set -o pipefail
-          bash ./gradlew :app:assembleDebug --stacktrace 2>&1 | tee build.log
+          bash ./gradlew :app:assembleDebug :app:testDebugUnitTest --stacktrace 2>&1 | tee build.log
       - name: Apply persistent signing
         env:
           KEYSTORE_B64: ${{ secrets.TODAY_KEYSTORE_B64 }}
@@ -55,6 +55,7 @@ jobs:
             if [ "$CHANNEL" = approved ]; then echo 'Approved builds require persistent signing'; exit 1; fi
             echo 'Experimental build uses temporary debug signing'; exit 0
           fi
+          if [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then echo "Signing passwords missing"; exit 1; fi
           umask 077
           KEYSTORE="$RUNNER_TEMP/today.jks"
           trap 'rm -f "$KEYSTORE"' EXIT
@@ -62,7 +63,7 @@ jobs:
           APK=app/build/outputs/apk/debug/app-debug.apk
           SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           "$SIGNER" sign --ks "$KEYSTORE" --ks-key-alias today --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$APK.signed" "$APK"
-          "$SIGNER" verify "$APK.signed"
+          "$SIGNER" verify --verbose --print-certs "$APK.signed"
           mv "$APK.signed" "$APK"
       - uses: actions/upload-artifact@v4
         if: always()
