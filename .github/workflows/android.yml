@@ -48,7 +48,7 @@ jobs:
           KEYSTORE_B64: ${{ secrets.TODAY_KEYSTORE_B64 }}
           STORE_PASSWORD: ${{ secrets.TODAY_STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.TODAY_KEY_PASSWORD }}
-          CHANNEL: ${{ inputs.channel || 'experimental' }}
+          CHANNEL: ${{ (github.event_name == 'workflow_dispatch' && inputs.channel == 'approved' || github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release(today):')) && 'approved' || 'experimental' }}
         run: |
           set -euo pipefail
           if [ -z "$KEYSTORE_B64" ]; then
@@ -72,11 +72,11 @@ jobs:
           path: build.log
       - uses: actions/upload-artifact@v4
         with:
-          name: today-${{ inputs.channel || 'experimental' }}
+          name: today-${{ (github.event_name == 'workflow_dispatch' && inputs.channel == 'approved' || github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release(today):')) && 'approved' || 'experimental' }}
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
       - name: Publish approved release
-        if: github.event_name == 'workflow_dispatch' && inputs.channel == 'approved'
+        if: github.event_name == 'workflow_dispatch' && inputs.channel == 'approved' || github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release(today):')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
