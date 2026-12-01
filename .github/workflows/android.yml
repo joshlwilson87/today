@@ -1,6 +1,12 @@
 name: Android beta
 on:
   workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Distribution channel'
+        type: choice
+        options: [experimental, approved]
+        default: experimental
   push:
     paths:
       - 'app/**'
@@ -34,6 +40,27 @@ jobs:
         run: |
           set -o pipefail
           bash ./gradlew :app:assembleDebug --stacktrace 2>&1 | tee build.log
+      - name: Apply persistent signing
+        env:
+          KEYSTORE_B64: ${{ secrets.TODAY_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.TODAY_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.TODAY_KEY_PASSWORD }}
+          CHANNEL: ${{ inputs.channel || 'experimental' }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_B64" ]; then
+            if [ "$CHANNEL" = approved ]; then echo 'Approved builds require persistent signing'; exit 1; fi
+            echo 'Experimental build uses temporary debug signing'; exit 0
+          fi
+          umask 077
+          KEYSTORE="$RUNNER_TEMP/today.jks"
+          trap 'rm -f "$KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$KEYSTORE"
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$SIGNER" sign --ks "$KEYSTORE" --ks-key-alias today --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$APK.signed" "$APK"
+          "$SIGNER" verify "$APK.signed"
+          mv "$APK.signed" "$APK"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -41,6 +68,6 @@ jobs:
           path: build.log
       - uses: actions/upload-artifact@v4
         with:
-          name: today-beta
+          name: today-${{ inputs.channel || 'experimental' }}
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
