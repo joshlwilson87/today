@@ -1,0 +1,119 @@
+package com.today.reminders
+
+import android.app.*
+import android.app.job.*
+import android.content.*
+import android.content.pm.PackageInstaller
+import android.os.Build
+import org.json.JSONObject
+import java.net.URL
+import java.net.HttpURLConnection
+import java.security.MessageDigest
+
+object Updates {
+    private const val ROOT = "https://github.com/joshlwilson87/today/releases/latest/download/"
+    private const val CHANNEL = "today_updates"
+    fun schedule(context: Context) {
+        val scheduler = context.getSystemService(JobScheduler::class.java)
+        if (scheduler.getPendingJob(7021) == null)
+            scheduler.schedule(JobInfo.Builder(7021, ComponentName(context, UpdateJob::class.java))
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(12*60*60*1000L)
+                .setPersisted(true).build())
+    }
+    private fun read(name: String, limit: Int): ByteArray {
+        val c = URL(ROOT + name).openConnection() as HttpURLConnection
+        c.connectTimeout = 15000; c.readTimeout = 30000
+        try {
+            require(c.responseCode == 200)
+            return c.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(16384)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    require(out.size() + n <= limit)
+                    out.write(buffer, 0, n)
+                }
+                out.toByteArray()
+            }
+        } finally { c.disconnect() }
+    }
+    fun available(context: Context): Boolean {
+        val manifest = JSONObject(String(read("update.json", 4096), Charsets.UTF_8))
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        @Suppress("DEPRECATION")
+        val current = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+        return manifest.getLong("versionCode") > current
+    }
+    fun notifyAvailable(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Today updates", NotificationManager.IMPORTANCE_LOW).apply {
+            setSound(null, null); enableVibration(false)
+        })
+        val intent = PendingIntent.getActivity(context, 7021, Intent(context, UpdateActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        nm.notify(7021, Notification.Builder(context, CHANNEL).setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("Today update available").setContentText("Tap when convenient to install.").setContentIntent(intent)
+            .setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE).build())
+    }
+    fun install(context: Context) {
+        require(context.packageManager.canRequestPackageInstalls())
+        val manifest = JSONObject(String(read("update.json", 4096), Charsets.UTF_8))
+        require(available(context))
+        val apk = read("today.apk", 64*1024*1024)
+        val digest = MessageDigest.getInstance("SHA-256").digest(apk).joinToString("") { "%02x".format(it.toInt() and 255) }
+        require(digest.equals(manifest.getString("sha256"), true))
+        val installer = context.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        params.setAppPackageName(context.packageName)
+        if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+        val id = installer.createSession(params)
+        try {
+            installer.openSession(id).use { session ->
+                session.openWrite("base.apk", 0, apk.size.toLong()).use { stream -> stream.write(apk); session.fsync(stream) }
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                val result = PendingIntent.getBroadcast(context, id, Intent(context, UpdateResult::class.java), flags)
+                session.commit(result.intentSender)
+            }
+        } catch (e: Exception) { installer.abandonSession(id); throw e }
+    }
+}
+class UpdateJob : JobService() {
+    override fun onStartJob(params: JobParameters): Boolean {
+        Thread { runCatching { if (Updates.available(this)) Updates.notifyAvailable(this) }; jobFinished(params, false) }.start()
+        return true
+    }
+    override fun onStopJob(params: JobParameters) = false
+}
+class UpdateResult : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            @Suppress("DEPRECATION")
+            val confirmation = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+            confirmation?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        } else if (status != PackageInstaller.STATUS_SUCCESS) {
+            android.widget.Toast.makeText(context, "Update not installed. Please try again.", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+}
+class UpdateActivity : Activity() {
+    override fun onCreate(state: android.os.Bundle?) {
+        super.onCreate(state)
+        val label = android.widget.TextView(this).apply { text = "Checking for an approved update…"; setPadding(32,48,32,24) }
+        val button = android.widget.Button(this).apply { text = "Install update"; isEnabled = false }
+        setContentView(android.widget.LinearLayout(this).apply { orientation = 1; addView(label); addView(button) })
+        Thread {
+            val result = runCatching { Updates.available(this) }
+            runOnUiThread { label.text = result.fold({ if(it) "An approved update is ready." else "Today is up to date." }, { "No update could be checked right now." }); button.isEnabled = result.getOrDefault(false) }
+        }.start()
+        button.setOnClickListener {
+            if (!packageManager.canRequestPackageInstalls()) {
+                startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:" + packageName)))
+                label.text = "Allow Today to install updates, then return and tap Install update."
+            } else {
+                button.isEnabled = false; label.text = "Downloading and verifying update…"
+                Thread { val result = runCatching { Updates.install(this) }; runOnUiThread { label.text = if(result.isSuccess) "Confirm installation when prompted." else "Update could not be installed. Try again."; button.isEnabled = true } }.start()
+            }
+        }
+    }
+}
