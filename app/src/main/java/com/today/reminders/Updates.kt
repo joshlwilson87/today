@@ -38,12 +38,15 @@ object Updates {
             }
         } finally { c.disconnect() }
     }
-    fun available(context: Context): Boolean {
-        val manifest = JSONObject(String(read("update.json", 4096), Charsets.UTF_8))
+    private fun currentVersion(context: Context): Long {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         @Suppress("DEPRECATION")
         val current = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
-        return manifest.getLong("versionCode") > current
+        return current
+    }
+    fun available(context: Context): Boolean {
+        val manifest = JSONObject(String(read("update.json", 4096), Charsets.UTF_8))
+        return manifest.getLong("versionCode") > currentVersion(context)
     }
     fun notifyAvailable(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -58,10 +61,29 @@ object Updates {
     fun install(context: Context) {
         require(context.packageManager.canRequestPackageInstalls())
         val manifest = JSONObject(String(read("update.json", 4096), Charsets.UTF_8))
-        require(available(context))
+        require(manifest.getLong("versionCode") > currentVersion(context))
         val apk = read("today.apk", 64*1024*1024)
         val digest = MessageDigest.getInstance("SHA-256").digest(apk).joinToString("") { "%02x".format(it.toInt() and 255) }
         require(digest.equals(manifest.getString("sha256"), true))
+        // Verify package identity, version and signing certificate before opening an install session.
+        val file = java.io.File.createTempFile("today-update-", ".apk", context.cacheDir)
+        try {
+            file.writeBytes(apk)
+            @Suppress("DEPRECATION")
+            val candidate = context.packageManager.getPackageArchiveInfo(file.absolutePath, android.content.pm.PackageManager.GET_SIGNATURES)
+                ?: error("Invalid APK")
+            @Suppress("DEPRECATION")
+            val installed = context.packageManager.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNATURES)
+            require(candidate.packageName == context.packageName)
+            @Suppress("DEPRECATION")
+            val version = if (Build.VERSION.SDK_INT >= 28) candidate.longVersionCode else candidate.versionCode.toLong()
+            require(version == manifest.getLong("versionCode") && version > currentVersion(context))
+            @Suppress("DEPRECATION")
+            val expected = installed.signatures?.toSet() ?: error("Missing installed signature")
+            @Suppress("DEPRECATION")
+            val actual = candidate.signatures?.toSet() ?: error("Missing update signature")
+            require(expected.isNotEmpty() && actual == expected) { "Update signing key differs" }
+        } finally { file.delete() }
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(context.packageName)
