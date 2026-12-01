@@ -24,11 +24,12 @@ class TodayWidget : AppWidgetProvider() {
             val day = LocalDate.now()
             val calendars = store.calendars()
             val reminders = store.load().filter { it.visible(day, calendars) }.map { "• " + it.title }
-            val lines = reminders.ifEmpty { listOf("Nothing to remember today.") } + listOfNotNull(store.verse(day, reminders.isEmpty()))
+            val lines = reminders.ifEmpty { listOf("Nothing to remember today.") }
             val open = PendingIntent.getActivity(context, 810, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             for (id in ids) {
                 val views = RemoteViews(context.packageName, R.layout.today_widget)
                 views.setTextViewText(R.id.widget_body, lines.joinToString("\n"))
+                views.setTextViewText(R.id.widget_footer, store.verse(day, reminders.isEmpty()) ?: "One day at a time.")
                 views.setOnClickPendingIntent(R.id.widget_root, open)
                 manager.updateAppWidget(id, views)
             }
