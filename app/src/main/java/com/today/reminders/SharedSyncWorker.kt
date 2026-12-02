@@ -20,7 +20,7 @@ class SharedSyncWorker(context: Context, params: WorkerParameters) : Worker(cont
                 prefs.getString("applicationId", "").orEmpty(),
                 prefs.getString("apiKey", "").orEmpty())
             if (transport.uid() != prefs.getString("uid", null) || transport.uid() == null) {
-                if (role == "dashboard") { cache.clear(); TodayWidget.refresh(context) }
+                if (role == "dashboard") { cache.invalidate(); TodayWidget.refresh(context) }
                 return Result.failure()
             }
             when (role) {
@@ -34,7 +34,7 @@ class SharedSyncWorker(context: Context, params: WorkerParameters) : Worker(cont
                 }
                 "dashboard" -> {
                     val remote = Tasks.await(transport.fetch(household), 30, TimeUnit.SECONDS)
-                    if (remote != null) cache.accept(household, remote.revision, remote.payload)
+                    if (remote != null) check(cache.accept(household, remote.revision, remote.payload)) else cache.invalidate()
                     TodayWidget.refresh(context)
                 }
                 else -> return Result.failure()
@@ -43,7 +43,7 @@ class SharedSyncWorker(context: Context, params: WorkerParameters) : Worker(cont
         } catch (e: Exception) {
             val cause = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
             if (cause?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED || cause?.code == FirebaseFirestoreException.Code.UNAUTHENTICATED) {
-                if (role == "dashboard") { cache.clear(); TodayWidget.refresh(context) }
+                if (role == "dashboard") { cache.invalidate(); TodayWidget.refresh(context) }
                 return Result.failure()
             }
             return Result.retry()
