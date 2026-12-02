@@ -34,6 +34,7 @@ class TodayWidget : AppWidgetProvider() {
             val verse = if (!dashboard || board != null) store.verse(day, reminders.isEmpty()) else null
             val footer = when {
                 dashboard && snapshot == null -> cache.status() ?: "Not yet synchronised"
+                dashboard && !isSharedNetworkAvailable(context) -> "Stale · Offline"
                 dashboard && cache.status() != null -> "Stale · " + cache.status()
                 dashboard && snapshot != null && System.currentTimeMillis() - snapshot.receivedAt > 3_600_000L -> "Last synced " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(snapshot.receivedAt))
                 else -> verse ?: "One day at a time."

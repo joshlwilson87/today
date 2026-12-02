@@ -1,5 +1,5 @@
 # Shared Today / Cozyla
-Status: design contract; not enabled in production.
+Status: feature-branch candidate for test devices.
 
 ## Initial release
 Optional phone-authoritative sharing to a read-only dashboard. Two-way editing and per-reminder privacy follow only after conflict handling and explicit privacy controls are tested. No automatic upload on upgrade. Existing local reminders remain authoritative until sharing is explicitly enabled.
@@ -14,7 +14,7 @@ Versioned snapshot containing reminders and school calendars only, using existin
 Explicit dashboard mode reads cached shared snapshot, never overwrites local board. Show last successful sync and stale/offline state. Use existing TodayWidget rendering and recurrence evaluation. Schedule background refresh with WorkManager; do not assume a widget process or Firestore listener remains alive. Measure actual latency on Cozyla; real-time delivery may require FCM and compatible Play services.
 
 ## Security and setup
-Deny all Firestore access by default. Owner writes only; approved viewers read only; viewers cannot grant membership. Test rules in emulator including cross-household access, revocation and unauthorized writes. Configure Firebase separately from production release. No private reminders uploaded unless owner explicitly selects sharing scope; initial setup previews entire shared board and asks for confirmation.
+Deny all Firestore access by default. Owner writes only; approved viewers read only; viewers cannot grant membership. Test rules in emulator including cross-household access, revocation and unauthorized writes. Configure Firebase separately from production release. Sharing requires explicit owner consent and includes all reminders and school calendars. Keep sharing disabled if this scope is unsuitable.
 
 ## Acceptance
 Local-only upgrade preserves reminders. Pairing, offline restart, deletion propagation, calendar recurrence, invalid payload rejection, revocation, midnight refresh, widget resizing and phone regression tested. No stable release until hardware validation.

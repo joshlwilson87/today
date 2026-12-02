@@ -1,6 +1,14 @@
 package com.today.reminders
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+
+internal fun isSharedNetworkAvailable(context: Context): Boolean {
+    val manager = context.getSystemService(ConnectivityManager::class.java)
+    return manager.getNetworkCapabilities(manager.activeNetwork)
+        ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+}
 
 /** Local cache only. Network transport and explicit dashboard selection are separate. */
 class SharedBoardCache(context: Context) {

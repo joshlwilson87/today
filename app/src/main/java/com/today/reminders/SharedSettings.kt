@@ -45,9 +45,9 @@ fun SharedSettings(close: () -> Unit) {
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Optional sharing with a family display.")
             if (role == null) {
-                OutlinedTextField(project, { project = it }, label = { Text("Firebase project ID") }, enabled = !busy)
-                OutlinedTextField(appId, { appId = it }, label = { Text("Firebase app ID") }, enabled = !busy)
-                OutlinedTextField(key, { key = it }, label = { Text("Firebase API key") }, enabled = !busy)
+                OutlinedTextField(project, { project = it }, label = { Text("Firebase project ID") }, enabled = !busy && uid.isBlank())
+                OutlinedTextField(appId, { appId = it }, label = { Text("Firebase app ID") }, enabled = !busy && uid.isBlank())
+                OutlinedTextField(key, { key = it }, label = { Text("Firebase API key") }, enabled = !busy && uid.isBlank())
                 OutlinedTextField(email, { email = it }, label = { Text("Email") }, enabled = !busy)
                 OutlinedTextField(password, { password = it }, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), enabled = !busy)
                 Row {
@@ -67,7 +67,11 @@ fun SharedSettings(close: () -> Unit) {
                         val id = ownerHousehold ?: java.util.UUID.randomUUID().toString().also { ownerHousehold = it }
                         runTask({ setup.enableOwner(config(), id, consent) }) { household = id; role = setup.role() }
                     }) { Text("Create shared board") }
-                    Button(enabled = !busy && household.isNotBlank(), onClick = {
+                    TextButton(enabled = consent && !busy && validSharedId(household.trim()), onClick = {
+                        household = household.trim()
+                        runTask({ setup.reconnectOwner(config(), household, consent) }) { role = setup.role() }
+                    }) { Text("Reconnect as owner") }
+                    Button(enabled = !busy && validSharedId(household.trim()), onClick = {
                         runTask({ setup.enableDashboard(config(), household.trim()) }) { role = setup.role() }
                     }) { Text("Connect as dashboard") }
                 }

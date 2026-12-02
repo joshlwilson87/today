@@ -77,8 +77,9 @@ class SharedSyncWorker(context: Context, params: WorkerParameters) : Worker(cont
 
         fun schedule(context: Context) {
             val work = WorkManager.getInstance(context)
-            work.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP,
-                PeriodicWorkRequestBuilder<SharedSyncWorker>(15, TimeUnit.MINUTES).setConstraints(constraints()).build())
+            val periodic = PeriodicWorkRequestBuilder<SharedSyncWorker>(15, TimeUnit.MINUTES)
+            if (SharedSetup(context).role() == "owner") periodic.setConstraints(constraints())
+            work.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, periodic.build())
             request(context)
         }
 

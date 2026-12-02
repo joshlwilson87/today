@@ -1,5 +1,10 @@
 package com.today.reminders
 
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -22,6 +27,27 @@ fun SharedDashboard() {
     var status by remember { mutableStateOf(cache.status()) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var day by remember { mutableStateOf(LocalDate.now()) }
+    var online by remember { mutableStateOf(isSharedNetworkAvailable(context)) }
+    DisposableEffect(context) {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        val handler = Handler(Looper.getMainLooper())
+        fun update() {
+            val connected = isSharedNetworkAvailable(context)
+            if (connected && !online) SharedSyncWorker.request(context)
+            online = connected
+        }
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                handler.post { update() }
+            }
+            override fun onLost(network: Network) { handler.post { update() } }
+        }
+        manager.registerDefaultNetworkCallback(callback)
+        onDispose {
+            manager.unregisterNetworkCallback(callback)
+            handler.removeCallbacksAndMessages(null)
+        }
+    }
     var settings by remember { mutableStateOf(false) }
     DisposableEffect(cache) {
         val prefs = context.getSharedPreferences("shared_board_cache", 0)
@@ -42,7 +68,7 @@ fun SharedDashboard() {
     }
     val board = remember(snapshot) { snapshot?.let { runCatching { store.decodeSharedBoard(it.payload) }.getOrNull() } }
     val reminders = board?.let { (items, calendars) -> items.filter { it.visible(day, calendars) } }.orEmpty()
-    val stale = snapshot?.let { now - it.receivedAt > 3_600_000L || status != null } == true
+    val stale = snapshot?.let { now - it.receivedAt > 3_600_000L || status != null || !online } == true
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -51,8 +77,9 @@ fun SharedDashboard() {
             Text(day.format(DateTimeFormatter.ofPattern("EEEE, d MMMM")), color = MaterialTheme.colorScheme.primary)
             Text("Shared Today", style = MaterialTheme.typography.titleLarge)
             Text(when {
-                stale -> "Showing last synced reminders · " + (status ?: "Sync overdue")
+                stale -> "Showing last synced reminders · " + (if (!online) "Offline" else status ?: "Sync overdue")
                 status != null -> status.orEmpty()
+                !online -> "Offline · waiting for shared reminders"
                 snapshot == null -> "Waiting for shared reminders"
                 else -> "Up to date"
             })

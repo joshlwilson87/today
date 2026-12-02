@@ -33,6 +33,11 @@ class SharedSetup(context: Context) {
         return enable(config, household, "owner", { it.createHousehold(household) }) { null }
     }
 
+    fun reconnectOwner(config: Config, household: String, consent: Boolean): Task<Void?> {
+        require(consent)
+        return enable(config, household, "owner", { it.verifyOwner(household) }) { null }
+    }
+
     fun enableDashboard(config: Config, household: String): Task<SharedTransport.RemoteBoard?> =
         enable(config, household, "dashboard", { it.fetch(household) }) { it }
 

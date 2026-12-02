@@ -38,7 +38,11 @@ jobs:
       - name: Compile APK
         run: |
           set -o pipefail
-          bash ./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:testReleaseUnitTest --stacktrace 2>&1 | tee build.log
+          tasks=(:app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:testReleaseUnitTest)
+          if ! bash ./gradlew "${tasks[@]}" --stacktrace 2>&1 | tee build.log; then
+            if ! grep -q 'Could not resolve all files' build.log; then exit 1; fi
+            bash ./gradlew "${tasks[@]}" --refresh-dependencies --stacktrace 2>&1 | tee -a build.log
+          fi
       - name: Apply persistent signing
         env:
           KEYSTORE_B64: ${{ secrets.TODAY_KEYSTORE_B64 }}

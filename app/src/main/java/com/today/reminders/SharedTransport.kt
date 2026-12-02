@@ -36,6 +36,14 @@ class SharedTransport private constructor(private val app: FirebaseApp) {
         return household(id).set(mapOf("ownerUid" to owner))
     }
 
+    fun verifyOwner(id: String): Task<Void?> {
+        val owner = requireNotNull(uid())
+        return household(id).get(Source.SERVER).continueWith { task ->
+            check(task.result?.getString("ownerUid") == owner) { "This account does not own the board" }
+            null
+        }
+    }
+
     fun approve(id: String, viewerUid: String): Task<Void> {
         requireNotNull(uid())
         return viewer(id, viewerUid).set(mapOf("approved" to true))
