@@ -34,11 +34,14 @@ class SharedBoardCache(context: Context) {
 
     fun accept(household: String, revision: Long, payload: String): Boolean = synchronized(lock) {
         if (household != prefs.getString("household", null)) return@synchronized false
-        if (revision < 0 || revision <= prefs.getLong("revision", -1)) return@synchronized false
+        if (revision < 0 || revision < prefs.getLong("revision", -1)) return@synchronized false
+        if (revision == prefs.getLong("revision", -1) && payload != prefs.getString("payload", null)) return@synchronized false
         if (runCatching { store.decodeSharedBoard(payload) }.isFailure) return@synchronized false
         prefs.edit().putLong("revision", revision).putString("payload", payload)
             .putLong("receivedAt", System.currentTimeMillis()).commit()
     }
+
+    fun invalidate(): Boolean = synchronized(lock) { prefs.edit().remove("payload").remove("revision").remove("receivedAt").commit() }
 
     fun clear(): Boolean = synchronized(lock) { prefs.edit().clear().commit() }
 
