@@ -15,9 +15,10 @@ fun SharedSettings(close: () -> Unit) {
     val context = LocalContext.current
     val setup = remember { SharedSetup(context) }
     val prefs = remember { context.getSharedPreferences("shared_sync", 0) }
-    var project by remember { mutableStateOf(prefs.getString("projectId", "").orEmpty()) }
-    var appId by remember { mutableStateOf(prefs.getString("applicationId", "").orEmpty()) }
-    var key by remember { mutableStateOf(prefs.getString("apiKey", "").orEmpty()) }
+    var project by remember { mutableStateOf(prefs.getString("projectId", "today-shared").orEmpty()) }
+    var appId by remember { mutableStateOf(prefs.getString("applicationId", "1:39109733074:android:bab3c081584f28b353db0b").orEmpty()) }
+    var key by remember { mutableStateOf(prefs.getString("apiKey", "AIzaSyCuWt4LYS1AHGtpLg-MEyf-60dkLQDzHuQ").orEmpty()) }
+    var advanced by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var household by remember { mutableStateOf(prefs.getString("household", "").orEmpty()) }
@@ -45,9 +46,12 @@ fun SharedSettings(close: () -> Unit) {
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Optional sharing with a family display.")
             if (role == null) {
+                TextButton(onClick = { advanced = !advanced }, enabled = !busy && uid.isBlank()) { Text(if (advanced) "Hide connection settings" else "Advanced connection settings") }
+                if (advanced) {
                 OutlinedTextField(project, { project = it }, label = { Text("Firebase project ID") }, enabled = !busy && uid.isBlank())
                 OutlinedTextField(appId, { appId = it }, label = { Text("Firebase app ID") }, enabled = !busy && uid.isBlank())
                 OutlinedTextField(key, { key = it }, label = { Text("Firebase API key") }, enabled = !busy && uid.isBlank())
+                }
                 OutlinedTextField(email, { email = it }, label = { Text("Email") }, enabled = !busy)
                 OutlinedTextField(password, { password = it }, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), enabled = !busy)
                 Row {
