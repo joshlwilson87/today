@@ -31,7 +31,8 @@ class TodayWidget : AppWidgetProvider() {
             val reminders = board?.let { (items, calendars) -> items.filter { it.visible(day, calendars) }.map { "• " + it.title } }.orEmpty()
             val lines = if (board == null) listOf("Waiting for shared reminders…") else reminders.ifEmpty { listOf("Nothing to remember today.") }
             val footer = when {
-                dashboard && snapshot == null -> "Not yet synchronised"
+                dashboard && snapshot == null -> cache.status() ?: "Not yet synchronised"
+                dashboard && cache.status() != null -> "Stale · " + cache.status()
                 dashboard && snapshot != null && System.currentTimeMillis() - snapshot.receivedAt > 3_600_000L -> "Last synced " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(snapshot.receivedAt))
                 else -> store.verse(day, reminders.isEmpty()) ?: "One day at a time."
             }
@@ -47,7 +48,11 @@ class TodayWidget : AppWidgetProvider() {
                     views.setTextViewTextSize(R.id.widget_body, TypedValue.COMPLEX_UNIT_SP, 23f)
                     views.setTextViewTextSize(R.id.widget_footer, TypedValue.COMPLEX_UNIT_SP, 17f)
                 }
-                views.setTextViewText(R.id.widget_body, lines.joinToString("\n"))
+                val maxLines = ((height - 105) / if (width >= 360 && height >= 220) 32 else 25).coerceAtLeast(1)
+                val display = if (lines.size > maxLines) lines.take(maxLines - 1) +
+                    "Open Today for ${lines.size - maxLines + 1} more" else lines
+                views.setInt(R.id.widget_body, "setMaxLines", maxLines)
+                views.setTextViewText(R.id.widget_body, display.joinToString("\n"))
                 views.setTextViewText(R.id.widget_footer, footer)
                 views.setOnClickPendingIntent(R.id.widget_root, open)
                 manager.updateAppWidget(id, views)

@@ -8,6 +8,13 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.Source
+import com.google.firebase.firestore.FirebaseFirestoreSettings
+import com.google.firebase.firestore.MemoryCacheSettings
+import java.security.MessageDigest
+
+internal const val SHARED_PAYLOAD_LIMIT = 125_000
+private val documentId = Regex("[A-Za-z0-9_-]{1,128}")
+internal fun validSharedId(id: String) = documentId.matches(id) && !id.startsWith("__")
 
 /** Explicitly configured named Firebase app; no network initialization for local-only users. */
 class SharedTransport private constructor(private val app: FirebaseApp) {
@@ -19,7 +26,9 @@ class SharedTransport private constructor(private val app: FirebaseApp) {
     fun uid(): String? = auth.currentUser?.uid
     fun signOut() = auth.signOut()
 
-    private fun household(id: String) = db.collection("households").document(id)
+    private fun household(id: String) = db.collection("households").document(id.also { require(validSharedId(it)) })
+    private fun viewer(id: String, uid: String) =
+        household(id).collection("viewers").document(uid.also { require(validSharedId(it)) })
     private fun board(id: String) = household(id).collection("boards").document("current")
 
     fun createHousehold(id: String): Task<Void> {
@@ -29,23 +38,27 @@ class SharedTransport private constructor(private val app: FirebaseApp) {
 
     fun approve(id: String, viewerUid: String): Task<Void> {
         requireNotNull(uid())
-        return household(id).collection("viewers").document(viewerUid).set(mapOf("approved" to true))
+        return viewer(id, viewerUid).set(mapOf("approved" to true))
     }
 
     fun revoke(id: String, viewerUid: String): Task<Void> {
         requireNotNull(uid())
-        return household(id).collection("viewers").document(viewerUid).delete()
+        return viewer(id, viewerUid).delete()
     }
 
-    fun publish(id: String, payload: String): Task<Long> {
+    fun publish(id: String, payload: () -> String): Task<Long> {
         requireNotNull(uid())
-        require(payload.toByteArray(Charsets.UTF_8).size <= 125_000)
         val ref = board(id)
         return db.runTransaction { transaction ->
             val previous = transaction.get(ref)
-            val revision = if (previous.exists()) requireNotNull(previous.getLong("revision")) + 1 else 0L
-            transaction.set(ref, mapOf("revision" to revision, "payload" to payload, "updatedAt" to FieldValue.serverTimestamp()))
-            revision
+            val latest = payload()
+            require(latest.toByteArray(Charsets.UTF_8).size <= SHARED_PAYLOAD_LIMIT)
+            val revision = if (previous.exists()) requireNotNull(previous.getLong("revision")) else -1L
+            if (previous.exists() && previous.getString("payload") == latest) revision
+            else {
+                transaction.set(ref, mapOf("revision" to revision + 1, "payload" to latest, "updatedAt" to FieldValue.serverTimestamp()))
+                revision + 1
+            }
         }
     }
 
@@ -54,20 +67,28 @@ class SharedTransport private constructor(private val app: FirebaseApp) {
     fun fetch(id: String): Task<RemoteBoard?> {
         requireNotNull(uid())
         return board(id).get(Source.SERVER).continueWith { task ->
-            val doc = task.result
-            if (!doc.exists()) null else RemoteBoard(requireNotNull(doc.getLong("revision")), requireNotNull(doc.getString("payload")))
+            val doc = task.result ?: error("Missing board response")
+            if (!doc.exists()) null else RemoteBoard(doc.getLong("revision") ?: -1L, doc.getString("payload").orEmpty())
         }
     }
 
     companion object {
-        private const val NAME = "today-sharing"
+        private val configured = mutableSetOf<String>()
         @Synchronized
         fun initialize(context: Context, projectId: String, applicationId: String, apiKey: String): SharedTransport {
             require(projectId.isNotBlank() && applicationId.isNotBlank() && apiKey.isNotBlank())
-            val existing = FirebaseApp.getApps(context).firstOrNull { it.name == NAME }
+            val identity = listOf(projectId, applicationId, apiKey).joinToString("\n")
+            val hash = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray())
+                .joinToString("") { "%02x".format(it) }
+            val name = "today-sharing-memory-$hash"
+            val existing = FirebaseApp.getApps(context).firstOrNull { it.name == name }
             val app = existing ?: FirebaseApp.initializeApp(context, FirebaseOptions.Builder()
-                .setProjectId(projectId).setApplicationId(applicationId).setApiKey(apiKey).build(), NAME)
-            require(app.options.projectId == projectId && app.options.applicationId == applicationId && app.options.apiKey == apiKey)
+                .setProjectId(projectId).setApplicationId(applicationId).setApiKey(apiKey).build(), name)
+            if (name !in configured) {
+                FirebaseFirestore.getInstance(app).firestoreSettings = FirebaseFirestoreSettings.Builder()
+                    .setLocalCacheSettings(MemoryCacheSettings.newBuilder().build()).build()
+                configured.add(name)
+            }
             return SharedTransport(app)
         }
     }

@@ -1,0 +1,6 @@
+<full-backup-content>
+        <include domain="sharedpref" path="today.xml"/>
+        <include domain="sharedpref" path="today_appearance.xml"/>
+        <include domain="sharedpref" path="today_display.xml"/>
+        <include domain="sharedpref" path="today_setup.xml"/>
+</full-backup-content>

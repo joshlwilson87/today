@@ -8,11 +8,7 @@ on:
         options: [experimental, approved]
         default: experimental
   push:
-    paths:
-      - 'app/**'
-      - '*.gradle.kts'
-      - 'gradle.properties'
-      - '.github/workflows/android.yml'
+    branches: [main, feature/cozyla-shared-today]
 permissions:
   contents: write
 jobs:
@@ -42,13 +38,13 @@ jobs:
       - name: Compile APK
         run: |
           set -o pipefail
-          bash ./gradlew :app:assembleRelease :app:testReleaseUnitTest --stacktrace 2>&1 | tee build.log
+          bash ./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:testReleaseUnitTest --stacktrace 2>&1 | tee build.log
       - name: Apply persistent signing
         env:
           KEYSTORE_B64: ${{ secrets.TODAY_KEYSTORE_B64 }}
           STORE_PASSWORD: ${{ secrets.TODAY_STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.TODAY_KEY_PASSWORD }}
-          CHANNEL: ${{ (github.event_name == 'workflow_dispatch' && inputs.channel == 'approved' || github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release(today):')) && 'approved' || 'experimental' }}
+          CHANNEL: ${{ (github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.channel == 'approved' || github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release(today):')) && 'approved' || 'experimental' }}
         run: |
           set -euo pipefail
           if [ -z "$KEYSTORE_B64" ]; then
@@ -83,6 +79,9 @@ jobs:
               "android.permission.RECEIVE_BOOT_COMPLETED",
               "android.permission.SCHEDULE_EXACT_ALARM",
               "android.permission.INTERNET",
+              "android.permission.ACCESS_NETWORK_STATE",
+              "android.permission.WAKE_LOCK",
+              "android.permission.FOREGROUND_SERVICE",
               "android.permission.REQUEST_INSTALL_PACKAGES",
               "com.today.reminders.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
           }
@@ -109,7 +108,7 @@ jobs:
           path: build.log
       - uses: actions/upload-artifact@v4
         with:
-          name: today-${{ (github.event_name == 'workflow_dispatch' && inputs.channel == 'approved' || github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release(today):')) && 'approved' || 'experimental' }}
+          name: today-${{ (github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.channel == 'approved' || github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release(today):')) && 'approved' || 'experimental' }}
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
       - name: Publish isolated release candidate
@@ -122,7 +121,7 @@ jobs:
           sha256sum today-candidate.apk > today-candidate.apk.sha256
           gh release create "candidate-${GITHUB_RUN_NUMBER}" today-candidate.apk today-candidate.apk.sha256 --prerelease --latest=false --title "Today release candidate ${GITHUB_RUN_NUMBER}" --notes "Device and Play Protect validation only. Not distributed through the automatic updater." --target "$GITHUB_SHA"
       - name: Publish approved release
-        if: github.event_name == 'workflow_dispatch' && inputs.channel == 'approved' || github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release(today):')
+        if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.channel == 'approved' || github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release(today):')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

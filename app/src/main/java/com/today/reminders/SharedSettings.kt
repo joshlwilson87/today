@@ -58,7 +58,7 @@ fun SharedSettings(close: () -> Unit) {
                     OutlinedTextField(household, { household = it }, label = { Text("Household ID") }, enabled = !busy)
                     Row { Checkbox(consent, { consent = it }, enabled = !busy); Text("Share all reminders and school calendars with approved viewers.") }
                     Button(enabled = consent && !busy, onClick = {
-                        household = java.util.UUID.randomUUID().toString()
+                        if (household.isBlank()) household = java.util.UUID.randomUUID().toString()
                         runTask({ setup.enableOwner(config(), household, consent) }) { role = setup.role() }
                     }) { Text("Create shared board") }
                     Button(enabled = !busy && household.isNotBlank(), onClick = {

@@ -1,0 +1,14 @@
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="sharedpref" path="today.xml"/>
+        <include domain="sharedpref" path="today_appearance.xml"/>
+        <include domain="sharedpref" path="today_display.xml"/>
+        <include domain="sharedpref" path="today_setup.xml"/>
+    </cloud-backup>
+    <device-transfer>
+        <include domain="sharedpref" path="today.xml"/>
+        <include domain="sharedpref" path="today_appearance.xml"/>
+        <include domain="sharedpref" path="today_display.xml"/>
+        <include domain="sharedpref" path="today_setup.xml"/>
+    </device-transfer>
+</data-extraction-rules>

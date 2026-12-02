@@ -2,56 +2,84 @@ package com.today.reminders
 
 import android.content.Context
 import com.google.android.gms.tasks.Task
+import java.util.UUID
 
 class SharedSetup(context: Context) {
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences("shared_sync", Context.MODE_PRIVATE)
+    private val cache = SharedBoardCache(app)
 
     data class Config(val projectId: String, val applicationId: String, val apiKey: String)
+    data class Session(val config: Config, val household: String, val uid: String, val role: String, val token: String)
+
     fun role(): String? = prefs.getString("role", null)
-    fun household(): String? = prefs.getString("household", null)
     fun transport(config: Config) = SharedTransport.initialize(app, config.projectId, config.applicationId, config.apiKey)
 
-    /** Invoke only after explicit consent to upload the entire reminder board. */
+    private fun savedConfig() = Config(prefs.getString("projectId", "").orEmpty(),
+        prefs.getString("applicationId", "").orEmpty(), prefs.getString("apiKey", "").orEmpty())
+
+    fun session(): Session? = synchronized(lock) {
+        Session(savedConfig(), prefs.getString("household", null) ?: return@synchronized null,
+            prefs.getString("uid", null) ?: return@synchronized null, role() ?: return@synchronized null,
+            prefs.getString("token", "legacy").orEmpty())
+    }
+
+    fun <T> ifCurrent(session: Session, action: () -> T): T? = synchronized(lock) {
+        if (session() == session) action() else null
+    }
+
     fun enableOwner(config: Config, household: String, consent: Boolean): Task<Void> {
-        require(consent && role() == null && household.isNotBlank())
+        require(consent)
+        return enable(config, household, "owner", { it.createHousehold(household) }) { null }
+    }
+
+    fun enableDashboard(config: Config, household: String): Task<SharedTransport.RemoteBoard?> =
+        enable(config, household, "dashboard", { it.fetch(household) }) { it }
+
+    private fun <T> enable(config: Config, household: String, role: String, start: (SharedTransport) -> Task<T>,
+        board: (T) -> SharedTransport.RemoteBoard?): Task<T> = synchronized(lock) {
+        require(this.role() == null && validSharedId(household))
         val transport = transport(config)
         val uid = requireNotNull(transport.uid())
-        return transport.createHousehold(household).addOnSuccessListener {
-            activate(config, household, uid, "owner")
+        val attempt = ++generation
+        start(transport).onSuccessTask { result ->
+            synchronized(lock) {
+                check(generation == attempt && this.role() == null && transport.uid() == uid)
+                try {
+                    if (role == "dashboard") {
+                        check(cache.selectHousehold(household))
+                        board(result)?.let { check(cache.accept(household, it.revision, it.payload)) }
+                        if (board(result) == null) cache.invalidate("Waiting for owner to publish")
+                        check(cache.setDashboard(true))
+                    }
+                    check(prefs.edit().clear().putString("projectId", config.projectId)
+                        .putString("applicationId", config.applicationId).putString("apiKey", config.apiKey)
+                        .putString("household", household).putString("uid", uid).putString("role", role)
+                        .putString("token", UUID.randomUUID().toString()).commit())
+                    SharedSyncWorker.schedule(app)
+                } catch (failure: Exception) {
+                    prefs.edit().clear().commit()
+                    cache.clear()
+                    throw failure
+                }
+                runCatching { Board.refresh(app) }
+            }
+            com.google.android.gms.tasks.Tasks.forResult(result)
         }
     }
 
-    /** Requires an authenticated viewer and successful server-authorized board read. */
-    fun enableDashboard(config: Config, household: String): Task<SharedTransport.RemoteBoard?> {
-        require(role() == null && household.isNotBlank())
-        val transport = transport(config)
-        val uid = requireNotNull(transport.uid())
-        return transport.fetch(household).addOnSuccessListener { board ->
-            val cache = SharedBoardCache(app)
-            check(cache.selectHousehold(household))
-            if (board != null) check(cache.accept(household, board.revision, board.payload))
-            check(cache.setDashboard(true))
-            activate(config, household, uid, "dashboard")
-            TodayWidget.refresh(app)
-        }
-    }
-
-    private fun activate(config: Config, household: String, uid: String, role: String) {
-        check(prefs.edit().clear().putString("projectId", config.projectId)
-            .putString("applicationId", config.applicationId).putString("apiKey", config.apiKey)
-            .putString("household", household).putString("uid", uid).putString("role", role).commit())
-        SharedSyncWorker.schedule(app)
-    }
-
-    /** Local disconnect; remote membership must be revoked separately by owner. */
-    fun disconnect() {
-        SharedSyncWorker.cancel(app)
-        val config = Config(prefs.getString("projectId", "").orEmpty(),
-            prefs.getString("applicationId", "").orEmpty(), prefs.getString("apiKey", "").orEmpty())
-        if (config.projectId.isNotBlank()) runCatching { transport(config).signOut() }
+    fun disconnect() = synchronized(lock) {
+        generation++
+        val config = savedConfig()
         check(prefs.edit().clear().commit())
-        check(SharedBoardCache(app).clear())
-        TodayWidget.refresh(app)
+        check(cache.clear())
+        if (config.projectId.isNotBlank()) runCatching { transport(config).signOut() }
+        SharedSyncWorker.cancel(app)
+        Board.refresh(app)
+    }
+
+    private companion object {
+        val lock = Any()
+        var generation = 0L
     }
 }

@@ -37,7 +37,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
  Text("3. Add Today to your lock screen")
  Text("In Good Lock, open LockStar and enable the lock screen. Edit the layout, choose Add widget, select Today noticeboard, position it and save. Menu names may vary by One UI version.")
  OutlinedButton(onClick={if(!launch(lock)&&!launch(good))store(good)}){Text("Open lock screen setup")}
- }else Text("Samsung LockStar is not available on every phone. You can still use the home screen widget or notification fallback.")
+ }else Text("Samsung LockStar is not available on every phone. You can still use the home screen widget.")
  HorizontalDivider()
  Text("Add reminders from your home screen")
  OutlinedButton(onClick={val m=AppWidgetManager.getInstance(context);message=if(m.isRequestPinAppWidgetSupported&&runCatching{m.requestPinAppWidget(ComponentName(context,QuickAddWidget::class.java),null,null)}.getOrDefault(false))"Confirm the widget on your home screen." else "Long press your home screen, choose Widgets, then Today – Quick Add."}){Text("Add Quick Add widget")}

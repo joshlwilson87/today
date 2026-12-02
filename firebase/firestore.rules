@@ -11,18 +11,18 @@ service cloud.firestore {
     match /households/{h} {
       allow create: if signedIn() && request.resource.data.keys().hasOnly(['ownerUid']) && request.resource.data.ownerUid == request.auth.uid;
       allow get: if owner(h) || viewer(h);
-      allow list, update, delete: if false;
+      allow update: if owner(h) && request.resource.data == resource.data;
+      allow list, delete: if false;
       match /viewers/{uid} {
         allow get: if owner(h) || (signedIn() && request.auth.uid == uid);
         allow list, delete: if owner(h);
-        allow create: if owner(h) && request.resource.data.keys().hasOnly(['approved']) && request.resource.data.approved == true;
-        allow update: if false;
+        allow create, update: if owner(h) && request.resource.data.keys().hasOnly(['approved']) && request.resource.data.approved == true;
       }
       match /boards/{board} {
         function valid() {
           return board == 'current' && request.resource.data.keys().hasOnly(['revision','payload','updatedAt'])
             && request.resource.data.revision is int && request.resource.data.revision >= 0
-            && request.resource.data.payload is string && request.resource.data.payload.size() <= 125000
+            && request.resource.data.payload is string && request.resource.data.payload.toUtf8().size() <= 125000
             && request.resource.data.updatedAt == request.time;
         }
         allow get: if board == 'current' && (owner(h) || viewer(h));

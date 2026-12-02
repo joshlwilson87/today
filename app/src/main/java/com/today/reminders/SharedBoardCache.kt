@@ -38,10 +38,18 @@ class SharedBoardCache(context: Context) {
         if (revision == prefs.getLong("revision", -1) && payload != prefs.getString("payload", null)) return@synchronized false
         if (runCatching { store.decodeSharedBoard(payload) }.isFailure) return@synchronized false
         prefs.edit().putLong("revision", revision).putString("payload", payload)
-            .putLong("receivedAt", System.currentTimeMillis()).commit()
+            .putLong("receivedAt", System.currentTimeMillis()).remove("status").commit()
     }
 
-    fun invalidate(): Boolean = synchronized(lock) { prefs.edit().remove("payload").remove("revision").remove("receivedAt").commit() }
+    fun status(): String? = synchronized(lock) { prefs.getString("status", null) }
+
+    fun markUnavailable() = synchronized(lock) {
+        prefs.edit().putString("status", "Offline or temporarily unavailable").commit()
+    }
+
+    fun invalidate(status: String): Boolean = synchronized(lock) {
+        prefs.edit().remove("payload").remove("revision").remove("receivedAt").putString("status", status).commit()
+    }
 
     fun clear(): Boolean = synchronized(lock) { prefs.edit().clear().commit() }
 

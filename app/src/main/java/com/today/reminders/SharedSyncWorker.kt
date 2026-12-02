@@ -4,53 +4,73 @@ import android.content.Context
 import androidx.work.*
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.firestore.FirebaseFirestoreException
-import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 class SharedSyncWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
-    override fun doWork(): Result {
+    override fun doWork(): Result = synchronized(syncLock) {
+        if (isStopped) return@synchronized Result.success()
         val context = applicationContext
-        val prefs = context.getSharedPreferences("shared_sync", Context.MODE_PRIVATE)
-        val role = prefs.getString("role", null) ?: return Result.success()
-        val household = prefs.getString("household", null) ?: return Result.failure()
+        val setup = SharedSetup(context)
+        val session = setup.session() ?: return@synchronized Result.success()
         val cache = SharedBoardCache(context)
-        try {
-            val transport = SharedTransport.initialize(context,
-                prefs.getString("projectId", "").orEmpty(),
-                prefs.getString("applicationId", "").orEmpty(),
-                prefs.getString("apiKey", "").orEmpty())
-            if (transport.uid() != prefs.getString("uid", null) || transport.uid() == null) {
-                if (role == "dashboard") { cache.invalidate(); TodayWidget.refresh(context) }
-                return Result.failure()
+        fun dashboard(action: () -> Unit) {
+            if (session.role == "dashboard") setup.ifCurrent(session) {
+                action()
+                TodayWidget.refresh(context)
             }
-            when (role) {
+        }
+        try {
+            val transport = setup.transport(session.config)
+            if (transport.uid() != session.uid) {
+                dashboard { cache.invalidate("Sign in again to reconnect") }
+                return@synchronized Result.failure()
+            }
+            when (session.role) {
                 "owner" -> {
-                    val payload = Store(context).exportSharedBoard()
-                    val hash = MessageDigest.getInstance("SHA-256").digest(payload.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
-                    if (hash != prefs.getString("publishedHash", null)) {
-                        Tasks.await(transport.publish(household, payload), 30, TimeUnit.SECONDS)
-                        prefs.edit().putString("publishedHash", hash).commit()
-                    }
+                    val store = Store(context)
+                    // Read again inside every transaction attempt, including server conflict retries.
+                    Tasks.await(transport.publish(session.household) {
+                        checkNotNull(setup.ifCurrent(session) {
+                            check(transport.uid() == session.uid)
+                            store.exportSharedBoard().also { store.decodeSharedBoard(it) }
+                        })
+                    })
                 }
                 "dashboard" -> {
-                    val remote = Tasks.await(transport.fetch(household), 30, TimeUnit.SECONDS)
-                    if (remote != null) check(cache.accept(household, remote.revision, remote.payload)) else cache.invalidate()
-                    TodayWidget.refresh(context)
+                    val remote = Tasks.await(transport.fetch(session.household), 30, TimeUnit.SECONDS)
+                    dashboard {
+                        if (transport.uid() != session.uid) cache.invalidate("Sign in again to reconnect")
+                        else if (remote == null) cache.invalidate("Waiting for owner to publish")
+                        else if (!cache.accept(session.household, remote.revision, remote.payload))
+                            cache.invalidate("Shared board data is invalid")
+                    }
                 }
-                else -> return Result.failure()
+                else -> return@synchronized Result.failure()
             }
-            return Result.success()
-        } catch (e: Exception) {
-            val cause = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
-            if (cause?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED || cause?.code == FirebaseFirestoreException.Code.UNAUTHENTICATED) {
-                if (role == "dashboard") { cache.invalidate(); TodayWidget.refresh(context) }
-                return Result.failure()
+            Result.success()
+        } catch (failure: Exception) {
+            val causes = generateSequence<Throwable>(failure) { it.cause }.toList()
+            val code = causes.filterIsInstance<FirebaseFirestoreException>().firstOrNull()?.code
+            when {
+                code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                    code == FirebaseFirestoreException.Code.UNAUTHENTICATED -> {
+                    dashboard { cache.invalidate("Access lost. Contact the board owner.") }
+                    Result.failure()
+                }
+                causes.any { it is IllegalArgumentException || it is IllegalStateException } -> {
+                    dashboard { cache.invalidate("Shared board data is invalid") }
+                    Result.failure()
+                }
+                else -> {
+                    dashboard { cache.markUnavailable() }
+                    Result.retry()
+                }
             }
-            return Result.retry()
         }
     }
 
     companion object {
+        private val syncLock = Any()
         private const val PERIODIC = "today-shared-periodic"
         private const val IMMEDIATE = "today-shared-immediate"
         private fun constraints() = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
@@ -63,9 +83,10 @@ class SharedSyncWorker(context: Context, params: WorkerParameters) : Worker(cont
         }
 
         fun request(context: Context) {
-            if (!context.getSharedPreferences("shared_sync", Context.MODE_PRIVATE).contains("role")) return
-            WorkManager.getInstance(context).enqueueUniqueWork(IMMEDIATE, ExistingWorkPolicy.APPEND_OR_REPLACE,
-                OneTimeWorkRequestBuilder<SharedSyncWorker>().setConstraints(constraints()).build())
+            val role = SharedSetup(context).role() ?: return
+            val request = OneTimeWorkRequestBuilder<SharedSyncWorker>()
+            if (role == "owner") request.setConstraints(constraints())
+            WorkManager.getInstance(context).enqueueUniqueWork(IMMEDIATE, ExistingWorkPolicy.KEEP, request.build())
         }
 
         fun cancel(context: Context) {
