@@ -1,0 +1,91 @@
+package com.today.reminders
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun SharedSettings(close: () -> Unit) {
+    val context = LocalContext.current
+    val setup = remember { SharedSetup(context) }
+    val prefs = remember { context.getSharedPreferences("shared_sync", 0) }
+    var project by remember { mutableStateOf(prefs.getString("projectId", "").orEmpty()) }
+    var appId by remember { mutableStateOf(prefs.getString("applicationId", "").orEmpty()) }
+    var key by remember { mutableStateOf(prefs.getString("apiKey", "").orEmpty()) }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var household by remember { mutableStateOf(prefs.getString("household", "").orEmpty()) }
+    var viewer by remember { mutableStateOf("") }
+    var uid by remember { mutableStateOf(prefs.getString("uid", "").orEmpty()) }
+    var role by remember { mutableStateOf(setup.role()) }
+    var consent by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+    fun config() = SharedSetup.Config(project.trim(), appId.trim(), key.trim())
+    fun <T> runTask(action: () -> com.google.android.gms.tasks.Task<T>, success: () -> Unit) {
+        busy = true
+        status = ""
+        try {
+            action().addOnCompleteListener { task ->
+                busy = false
+                if (task.isSuccessful) {
+                    runCatching(success).onFailure { status = "Setup could not be completed." }
+                } else status = "Request failed. Check credentials, access and connectivity."
+            }
+        } catch (e: Exception) { busy = false; status = "Check configuration and sign-in." }
+    }
+    AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text("Shared Today") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Optional sharing with a family display.")
+            if (role == null) {
+                OutlinedTextField(project, { project = it }, label = { Text("Firebase project ID") }, enabled = !busy)
+                OutlinedTextField(appId, { appId = it }, label = { Text("Firebase app ID") }, enabled = !busy)
+                OutlinedTextField(key, { key = it }, label = { Text("Firebase API key") }, enabled = !busy)
+                OutlinedTextField(email, { email = it }, label = { Text("Email") }, enabled = !busy)
+                OutlinedTextField(password, { password = it }, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), enabled = !busy)
+                Row {
+                    TextButton(enabled = !busy, onClick = { runTask({ setup.transport(config()).signIn(email.trim(), password) }) { uid = setup.transport(config()).uid().orEmpty(); password = "" } }) { Text("Sign in") }
+                    TextButton(enabled = !busy, onClick = { runTask({ setup.transport(config()).register(email.trim(), password) }) { uid = setup.transport(config()).uid().orEmpty(); password = "" } }) { Text("Register") }
+                }
+                if (uid.isNotBlank()) {
+                    SelectionContainerText("Account ID: " + uid)
+                    OutlinedTextField(household, { household = it }, label = { Text("Household ID") }, enabled = !busy)
+                    Row { Checkbox(consent, { consent = it }, enabled = !busy); Text("Share all reminders and school calendars with approved viewers.") }
+                    Button(enabled = consent && !busy, onClick = {
+                        household = java.util.UUID.randomUUID().toString()
+                        runTask({ setup.enableOwner(config(), household, consent) }) { role = setup.role() }
+                    }) { Text("Create shared board") }
+                    Button(enabled = !busy && household.isNotBlank(), onClick = {
+                        runTask({ setup.enableDashboard(config(), household.trim()) }) { role = setup.role() }
+                    }) { Text("Connect as dashboard") }
+                }
+            } else {
+                Text(if (role == "owner") "Sharing enabled" else "Dashboard connected")
+                SelectionContainerText("Household ID: " + household)
+                if (role == "owner") {
+                    OutlinedTextField(viewer, { viewer = it }, label = { Text("Viewer account ID") }, enabled = !busy)
+                    TextButton(enabled = !busy && viewer.isNotBlank(), onClick = {
+                        runTask({ setup.transport(config()).approve(household, viewer.trim()) }) { status = "Viewer approved." }
+                    }) { Text("Approve viewer") }
+                    TextButton(enabled = !busy && viewer.isNotBlank(), onClick = {
+                        runTask({ setup.transport(config()).revoke(household, viewer.trim()) }) { status = "Viewer revoked." }
+                    }) { Text("Revoke viewer") }
+                }
+                TextButton(enabled = !busy, onClick = { SharedSyncWorker.request(context); status = "Sync requested." }) { Text("Sync now") }
+                TextButton(enabled = !busy, onClick = { runCatching { setup.disconnect() }.onSuccess { role = null; uid = ""; status = "Disconnected locally." }.onFailure { status = "Disconnect failed." } }) { Text("Disconnect this device") }
+            }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (status.isNotBlank()) Text(status)
+        } }, confirmButton = { TextButton(enabled = !busy, onClick = close) { Text("Done") } })
+}
+
+@Composable
+private fun SelectionContainerText(value: String) {
+    androidx.compose.foundation.text.selection.SelectionContainer { Text(value) }
+}
