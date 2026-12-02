@@ -23,9 +23,18 @@ class TodayWidget : AppWidgetProvider() {
             if (ids.isEmpty()) return
             val store = Store(context)
             val day = LocalDate.now()
-            val calendars = store.calendars()
-            val reminders = store.load().filter { it.visible(day, calendars) }.map { "• " + it.title }
-            val lines = reminders.ifEmpty { listOf("Nothing to remember today.") }
+            val cache = SharedBoardCache(context)
+            val dashboard = cache.isDashboard()
+            val snapshot = if (dashboard) cache.read() else null
+            val board = if (dashboard) snapshot?.let { runCatching { store.decodeSharedBoard(it.payload) }.getOrNull() }
+                else store.load() to store.calendars()
+            val reminders = board?.let { (items, calendars) -> items.filter { it.visible(day, calendars) }.map { "• " + it.title } }.orEmpty()
+            val lines = if (board == null) listOf("Waiting for shared reminders…") else reminders.ifEmpty { listOf("Nothing to remember today.") }
+            val footer = when {
+                dashboard && snapshot == null -> "Not yet synchronised"
+                dashboard && snapshot != null && System.currentTimeMillis() - snapshot.receivedAt > 3_600_000L -> "Last synced " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(snapshot.receivedAt))
+                else -> store.verse(day, reminders.isEmpty()) ?: "One day at a time."
+            }
             val open = PendingIntent.getActivity(context, 810, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             for (id in ids) {
                 val views = RemoteViews(context.packageName, R.layout.today_widget)
@@ -39,7 +48,7 @@ class TodayWidget : AppWidgetProvider() {
                     views.setTextViewTextSize(R.id.widget_footer, TypedValue.COMPLEX_UNIT_SP, 17f)
                 }
                 views.setTextViewText(R.id.widget_body, lines.joinToString("\n"))
-                views.setTextViewText(R.id.widget_footer, store.verse(day, reminders.isEmpty()) ?: "One day at a time.")
+                views.setTextViewText(R.id.widget_footer, footer)
                 views.setOnClickPendingIntent(R.id.widget_root, open)
                 manager.updateAppWidget(id, views)
             }
