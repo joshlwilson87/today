@@ -8,3 +8,11 @@ android { namespace = "com.today.reminders"; compileSdk = 35
 dependencies { implementation("androidx.activity:activity-compose:1.10.1"); implementation(platform("androidx.compose:compose-bom:2025.02.00")); implementation("androidx.compose.material3:material3"); implementation("androidx.compose.ui:ui") }
 
 dependencies { testImplementation("junit:junit:4.13.2") }
+
+// Firebase is initialized explicitly only when sharing is configured.
+dependencies {
+ implementation(platform("com.google.firebase:firebase-bom:33.10.0"))
+ implementation("com.google.firebase:firebase-auth")
+ implementation("com.google.firebase:firebase-firestore")
+ implementation("androidx.work:work-runtime-ktx:2.10.0")
+}
