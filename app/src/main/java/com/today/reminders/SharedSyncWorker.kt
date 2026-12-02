@@ -41,7 +41,8 @@ class SharedSyncWorker(context: Context, params: WorkerParameters) : Worker(cont
                     dashboard {
                         if (transport.uid() != session.uid) cache.invalidate("Sign in again to reconnect")
                         else if (remote == null) cache.invalidate("Waiting for owner to publish")
-                        else if (!cache.accept(session.household, remote.revision, remote.payload))
+                        else if (remote.revision >= (cache.read()?.revision ?: -1L) &&
+                            !cache.accept(session.household, remote.revision, remote.payload))
                             cache.invalidate("Shared board data is invalid")
                     }
                 }
