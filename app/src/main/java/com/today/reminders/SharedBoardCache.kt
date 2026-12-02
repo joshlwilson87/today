@@ -9,6 +9,13 @@ class SharedBoardCache(context: Context) {
 
     data class Snapshot(val household: String, val revision: Long, val receivedAt: Long, val payload: String)
 
+    fun isDashboard(): Boolean = synchronized(lock) { prefs.getBoolean("dashboard", false) }
+
+    fun setDashboard(enabled: Boolean): Boolean = synchronized(lock) {
+        if (enabled && prefs.getString("household", null) == null) return@synchronized false
+        prefs.edit().putBoolean("dashboard", enabled).commit()
+    }
+
     fun read(): Snapshot? = synchronized(lock) {
         val household = prefs.getString("household", null) ?: return@synchronized null
         val payload = prefs.getString("payload", null) ?: return@synchronized null
