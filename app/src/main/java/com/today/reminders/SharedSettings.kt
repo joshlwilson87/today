@@ -37,9 +37,9 @@ fun SharedSettings(close: () -> Unit) {
                 busy = false
                 if (task.isSuccessful) {
                     runCatching(success).onFailure { status = "Setup could not be completed." }
-                } else status = "Request failed. Check credentials, access and connectivity."
+                } else status = sharedFailure(task.exception)
             }
-        } catch (e: Exception) { busy = false; status = "Check configuration and sign-in." }
+        } catch (e: Exception) { busy = false; status = sharedFailure(e) }
     }
     AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text("Shared Today") },
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -98,4 +98,21 @@ fun SharedSettings(close: () -> Unit) {
 @Composable
 private fun SelectionContainerText(value: String) {
     androidx.compose.foundation.text.selection.SelectionContainer { Text(value) }
+}
+
+// Show only stable error identifiers, never raw exception messages or credentials.
+private fun sharedFailure(error: Throwable?): String {
+    val chain = generateSequence(error) { it.cause }.take(8).toList()
+    val auth = chain.filterIsInstance<com.google.firebase.auth.FirebaseAuthException>().firstOrNull()
+    val firestore = chain.filterIsInstance<com.google.firebase.firestore.FirebaseFirestoreException>().firstOrNull()
+    val code = auth?.errorCode ?: firestore?.code?.name ?: chain.lastOrNull()?.javaClass?.simpleName ?: "UNKNOWN"
+    return "Request failed ($code). " + when (code) {
+        "ERROR_NETWORK_REQUEST_FAILED", "FirebaseNetworkException", "UNAVAILABLE" -> "Check internet access and automatic date/time."
+        "ERROR_INVALID_API_KEY", "ERROR_APP_NOT_AUTHORIZED" -> "Check Firebase configuration and API restrictions."
+        "ERROR_EMAIL_ALREADY_IN_USE" -> "This account already exists. Use Sign in."
+        "ERROR_INVALID_CREDENTIAL", "ERROR_WRONG_PASSWORD", "ERROR_USER_NOT_FOUND" -> "Check email and password."
+        "ERROR_WEAK_PASSWORD" -> "Choose a stronger password."
+        "PERMISSION_DENIED" -> "Check board approval and database rules."
+        else -> "Report this code for troubleshooting."
+    }
 }
