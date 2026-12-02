@@ -8,11 +8,7 @@ on:
         options: [experimental, approved]
         default: experimental
   push:
-    paths:
-      - 'app/**'
-      - '*.gradle.kts'
-      - 'gradle.properties'
-      - '.github/workflows/android.yml'
+    branches: [main]
 permissions:
   contents: write
 jobs:
