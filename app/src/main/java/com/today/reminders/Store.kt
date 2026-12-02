@@ -16,6 +16,23 @@ class Store(context: Context) {
  fun saveScripture(mode:String,translation:String,verses:String){prefs.edit().putString("scriptureMode",mode).putString("translation",translation).putString("verses_$translation",verses).remove("verses").apply()}
  fun verse(day:LocalDate,empty:Boolean):String? {if(scriptureMode()=="off" || (!empty && scriptureMode()!="always"))return null;val lines=verses().lines().filter{it.isNotBlank()};return if(lines.isEmpty()) "Psalm 46:10 · ${translation()}" else lines[Math.floorMod(day.toEpochDay(),lines.size.toLong()).toInt()] + " (${translation()})"}
  fun exportBackup():String { val calendarJson = if(prefs.contains("calendars")) JSONArray(prefs.getString("calendars","[]")) else JSONArray(defaultCalendars().values.map{c->JSONObject().put("id",c.id).put("terms",JSONArray(c.terms.map{JSONArray(listOf(it.start.toString(),it.end.toString()))})).put("exclusions",JSONArray(c.exclusions.map{it.toString()}))}); return JSONObject().put("version",1).put("reminders",JSONArray(prefs.getString("reminders","[]"))).put("calendars",calendarJson).put("scriptureMode",scriptureMode()).put("translation",translation()).put("verses",verses()).put("verses_NIV",verses("NIV")).put("verses_ESV",verses("ESV")).toString(2) }
+ // Shared boards deliberately exclude device settings and scripture.
+ fun exportSharedBoard(): String {
+  val backup = JSONObject(exportBackup())
+  return JSONObject().put("version", 1).put("reminders", backup.getJSONArray("reminders")).put("calendars", backup.getJSONArray("calendars")).toString()
+ }
+ fun decodeSharedBoard(raw: String): Pair<List<Reminder>, Map<String, SchoolCalendar>> {
+  require(raw.toByteArray(Charsets.UTF_8).size <= 500_000)
+  val o = JSONObject(raw)
+  require(o.getInt("version") == 1)
+  val r = decodeReminders(o.getJSONArray("reminders"))
+  val c = decodeCalendars(o.getJSONArray("calendars"))
+  require(r.map { it.id }.distinct().size == r.size)
+  require(r.all { it.id.isNotBlank() && (it.calendarId == null || it.calendarId in c) })
+  require(c.size == o.getJSONArray("calendars").length())
+  require(c.values.all { it.id.isNotBlank() && it.terms.all { t -> t.start <= t.end } })
+  return r to c
+ }
  fun hasPreviousBackup() = prefs.contains("previousBackup")
  fun undoRestore(){ val previous=prefs.getString("previousBackup",null) ?: error("No previous backup"); importBackup(previous) }
  fun importBackup(raw:String){
