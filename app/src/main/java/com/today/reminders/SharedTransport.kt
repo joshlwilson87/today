@@ -80,6 +80,16 @@ class SharedTransport private constructor(private val app: FirebaseApp) {
         }
     }
 
+    fun listen(id: String, callback: (RemoteBoard?, FirebaseFirestoreException?, Boolean) -> Unit): com.google.firebase.firestore.ListenerRegistration {
+        requireNotNull(uid())
+        return board(id).addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { doc, error ->
+            if (error != null) callback(null, error, false)
+            else if (doc != null && !doc.metadata.isFromCache && !doc.metadata.hasPendingWrites()) {
+                callback(if (doc.exists()) RemoteBoard(doc.getLong("revision") ?: -1L, doc.getString("payload").orEmpty()) else null, null, true)
+            }
+        }
+    }
+
     companion object {
         private val configured = mutableSetOf<String>()
         @Synchronized
