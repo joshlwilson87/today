@@ -71,9 +71,10 @@ class SharedSetup(context: Context) {
     fun disconnect() = synchronized(lock) {
         generation++
         val config = savedConfig()
+        val transport = if (config.projectId.isNotBlank()) runCatching { transport(config) }.getOrNull() else null
         check(prefs.edit().clear().commit())
         check(cache.clear())
-        if (config.projectId.isNotBlank()) runCatching { transport(config).signOut() }
+        transport?.signOut()
         SharedSyncWorker.cancel(app)
         Board.refresh(app)
     }

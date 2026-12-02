@@ -80,12 +80,21 @@ class SharedTransport private constructor(private val app: FirebaseApp) {
             val identity = listOf(projectId, applicationId, apiKey).joinToString("\n")
             val hash = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray())
                 .joinToString("") { "%02x".format(it) }
-            val name = "today-sharing-memory-$hash"
+            val prefs = context.getSharedPreferences("shared_sync", Context.MODE_PRIVATE)
+            val legacy = prefs.getString("projectId", null) == projectId &&
+                prefs.getString("applicationId", null) == applicationId &&
+                prefs.getString("apiKey", null) == apiKey &&
+                !prefs.contains("token")
+            val name = if (legacy) "today-sharing" else "today-sharing-memory-$hash"
             val existing = FirebaseApp.getApps(context).firstOrNull { it.name == name }
             val app = existing ?: FirebaseApp.initializeApp(context, FirebaseOptions.Builder()
                 .setProjectId(projectId).setApplicationId(applicationId).setApiKey(apiKey).build(), name)
             if (name !in configured) {
-                FirebaseFirestore.getInstance(app).firestoreSettings = FirebaseFirestoreSettings.Builder()
+                val db = FirebaseFirestore.getInstance(app)
+                if (legacy) db.clearPersistence().addOnFailureListener {
+                    android.util.Log.w("SharedToday", "Could not clear the legacy Firestore cache", it)
+                }
+                db.firestoreSettings = FirebaseFirestoreSettings.Builder()
                     .setLocalCacheSettings(MemoryCacheSettings.newBuilder().build()).build()
                 configured.add(name)
             }

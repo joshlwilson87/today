@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
 import android.util.TypedValue
+import android.view.View
 import java.time.LocalDate
 
 class TodayWidget : AppWidgetProvider() {
@@ -30,11 +31,12 @@ class TodayWidget : AppWidgetProvider() {
                 else store.load() to store.calendars()
             val reminders = board?.let { (items, calendars) -> items.filter { it.visible(day, calendars) }.map { "• " + it.title } }.orEmpty()
             val lines = if (board == null) listOf("Waiting for shared reminders…") else reminders.ifEmpty { listOf("Nothing to remember today.") }
+            val verse = if (!dashboard || board != null) store.verse(day, reminders.isEmpty()) else null
             val footer = when {
                 dashboard && snapshot == null -> cache.status() ?: "Not yet synchronised"
                 dashboard && cache.status() != null -> "Stale · " + cache.status()
                 dashboard && snapshot != null && System.currentTimeMillis() - snapshot.receivedAt > 3_600_000L -> "Last synced " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(snapshot.receivedAt))
-                else -> store.verse(day, reminders.isEmpty()) ?: "One day at a time."
+                else -> verse ?: "One day at a time."
             }
             val open = PendingIntent.getActivity(context, 810, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             for (id in ids) {
@@ -53,6 +55,12 @@ class TodayWidget : AppWidgetProvider() {
                     "Open Today for ${lines.size - maxLines + 1} more" else lines
                 views.setInt(R.id.widget_body, "setMaxLines", maxLines)
                 views.setTextViewText(R.id.widget_body, display.joinToString("\n"))
+                if (board != null && reminders.isEmpty() && verse != null && footer == verse && height < 220) {
+                    views.setViewVisibility(R.id.widget_body, View.GONE)
+                    views.setTextViewTextSize(R.id.widget_footer, TypedValue.COMPLEX_UNIT_SP, 13f)
+                    val gap = (6 * context.resources.displayMetrics.density).toInt()
+                    views.setViewPadding(R.id.widget_footer, 0, gap, 0, 0)
+                }
                 views.setTextViewText(R.id.widget_footer, footer)
                 views.setOnClickPendingIntent(R.id.widget_root, open)
                 manager.updateAppWidget(id, views)

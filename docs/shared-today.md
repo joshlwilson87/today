@@ -18,3 +18,11 @@ Deny all Firestore access by default. Owner writes only; approved viewers read o
 
 ## Acceptance
 Local-only upgrade preserves reminders. Pairing, offline restart, deletion propagation, calendar recurrence, invalid payload rejection, revocation, midnight refresh, widget resizing and phone regression tested. No stable release until hardware validation.
+
+## Candidate verification
+
+1. Install the signed feature-branch Actions artifact on a test device. Before pairing, create and edit a dummy reminder and verify that the local noticeboard and Quick Add work.
+2. In a separate Firebase test project, register Android package `com.today.reminders`, enable Email/Password Authentication, and create Firestore in production mode. From `firebase/`, run `firebase deploy --project PROJECT_ID --only firestore:rules` before pairing. Use the project ID, Firebase Android app ID and API key in Shared Today settings.
+3. Register separate owner and viewer accounts. On the owner device, consent and create a board. Copy the viewer's account ID into the owner's approval field, then enter the owner's household ID on the viewer and connect.
+4. With dummy data, verify add/edit/delete/calendar/restore propagation and repeated refresh. Take the dashboard offline, reconnect, revoke it, disconnect and pair again. Verify the dashboard and its widgets never reveal the local board. An already-offline device can display its last authorised cached snapshot until it receives a server denial or is disconnected locally.
+5. On the exact Cozyla model, verify sideloading, third-party widget support, sizing and verse display, rollover, and refresh after reboot or sleep. Periodic refresh is best effort. The candidate is distributed only as a GitHub Actions artifact.

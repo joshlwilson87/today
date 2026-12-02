@@ -21,6 +21,7 @@ fun SharedSettings(close: () -> Unit) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var household by remember { mutableStateOf(prefs.getString("household", "").orEmpty()) }
+    var ownerHousehold by remember { mutableStateOf<String?>(null) }
     var viewer by remember { mutableStateOf("") }
     var uid by remember { mutableStateOf(prefs.getString("uid", "").orEmpty()) }
     var role by remember { mutableStateOf(setup.role()) }
@@ -55,11 +56,16 @@ fun SharedSettings(close: () -> Unit) {
                 }
                 if (uid.isNotBlank()) {
                     SelectionContainerText("Account ID: " + uid)
+                    TextButton(enabled = !busy, onClick = {
+                        runCatching { setup.transport(config()).signOut() }.onSuccess {
+                            uid = ""; consent = false; ownerHousehold = null
+                        }.onFailure { status = "Check configuration and sign-in." }
+                    }) { Text("Sign out") }
                     OutlinedTextField(household, { household = it }, label = { Text("Household ID") }, enabled = !busy)
                     Row { Checkbox(consent, { consent = it }, enabled = !busy); Text("Share all reminders and school calendars with approved viewers.") }
                     Button(enabled = consent && !busy, onClick = {
-                        if (household.isBlank()) household = java.util.UUID.randomUUID().toString()
-                        runTask({ setup.enableOwner(config(), household, consent) }) { role = setup.role() }
+                        val id = ownerHousehold ?: java.util.UUID.randomUUID().toString().also { ownerHousehold = it }
+                        runTask({ setup.enableOwner(config(), id, consent) }) { household = id; role = setup.role() }
                     }) { Text("Create shared board") }
                     Button(enabled = !busy && household.isNotBlank(), onClick = {
                         runTask({ setup.enableDashboard(config(), household.trim()) }) { role = setup.role() }
