@@ -58,6 +58,39 @@ fun SharedDashboard() {
         prefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
+    DisposableEffect(context) {
+        val setup = SharedSetup(context)
+        val session = setup.session()
+        var active = true
+        val registration = if (session?.role == "dashboard") runCatching {
+            val transport = setup.transport(session.config)
+            check(transport.uid() == session.uid)
+            transport.listen(session.household) { remote, error, confirmed ->
+                if (active) setup.ifCurrent(session) {
+                    if (transport.uid() != session.uid) cache.invalidate("Sign in again to reconnect")
+                    else if (error != null) {
+                        when (error.code) {
+                            com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED,
+                            com.google.firebase.firestore.FirebaseFirestoreException.Code.UNAUTHENTICATED ->
+                                cache.invalidate("Access lost. Contact the board owner.")
+                            else -> cache.markUnavailable()
+                        }
+                    } else if (confirmed) {
+                        if (remote == null) cache.invalidate("Waiting for owner to publish")
+                        else if (remote.revision >= (cache.read()?.revision ?: -1L)) {
+                            if (!cache.accept(session.household, remote.revision, remote.payload))
+                                cache.invalidate("Shared board data is invalid")
+                        }
+                    }
+                    TodayWidget.refresh(context)
+                }
+            }
+        }.getOrNull() else null
+        onDispose {
+            active = false
+            registration?.remove()
+        }
+    }
     LaunchedEffect(Unit) {
         SharedSyncWorker.request(context)
         while (true) {
