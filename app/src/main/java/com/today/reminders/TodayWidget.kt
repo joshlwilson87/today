@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
+import android.util.TypedValue
 import java.time.LocalDate
 
 class TodayWidget : AppWidgetProvider() {
@@ -29,6 +30,14 @@ class TodayWidget : AppWidgetProvider() {
             for (id in ids) {
                 val views = RemoteViews(context.packageName, R.layout.today_widget)
                 WidgetAppearance.apply(context, views)
+                val options = manager.getAppWidgetOptions(id)
+                val width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 180)
+                val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110)
+                if (width >= 360 && height >= 220) {
+                    views.setTextViewTextSize(R.id.widget_heading, TypedValue.COMPLEX_UNIT_SP, 38f)
+                    views.setTextViewTextSize(R.id.widget_body, TypedValue.COMPLEX_UNIT_SP, 23f)
+                    views.setTextViewTextSize(R.id.widget_footer, TypedValue.COMPLEX_UNIT_SP, 17f)
+                }
                 views.setTextViewText(R.id.widget_body, lines.joinToString("\n"))
                 views.setTextViewText(R.id.widget_footer, store.verse(day, reminders.isEmpty()) ?: "One day at a time.")
                 views.setOnClickPendingIntent(R.id.widget_root, open)
