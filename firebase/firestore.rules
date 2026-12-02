@@ -1,0 +1,35 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function owner(h) {
+      return signedIn() && get(/databases/$(database)/documents/households/$(h)).data.ownerUid == request.auth.uid;
+    }
+    function viewer(h) {
+      return signedIn() && exists(/databases/$(database)/documents/households/$(h)/viewers/$(request.auth.uid));
+    }
+    match /households/{h} {
+      allow create: if signedIn() && request.resource.data.keys().hasOnly(['ownerUid']) && request.resource.data.ownerUid == request.auth.uid;
+      allow get: if owner(h) || viewer(h);
+      allow list, update, delete: if false;
+      match /viewers/{uid} {
+        allow get: if owner(h) || (signedIn() && request.auth.uid == uid);
+        allow list, delete: if owner(h);
+        allow create: if owner(h) && request.resource.data.keys().hasOnly(['approved']) && request.resource.data.approved == true;
+        allow update: if false;
+      }
+      match /boards/{board} {
+        function valid() {
+          return board == 'current' && request.resource.data.keys().hasOnly(['revision','payload','updatedAt'])
+            && request.resource.data.revision is int && request.resource.data.revision >= 0
+            && request.resource.data.payload is string && request.resource.data.payload.size() <= 125000
+            && request.resource.data.updatedAt == request.time;
+        }
+        allow get: if board == 'current' && (owner(h) || viewer(h));
+        allow create: if owner(h) && valid() && request.resource.data.revision == 0;
+        allow update: if owner(h) && valid() && request.resource.data.revision == resource.data.revision + 1;
+        allow list, delete: if false;
+      }
+    }
+  }
+}
