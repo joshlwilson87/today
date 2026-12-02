@@ -34,7 +34,7 @@ class SharedSyncWorker(context: Context, params: WorkerParameters) : Worker(cont
                             check(transport.uid() == session.uid)
                             store.exportSharedBoard().also { store.decodeSharedBoard(it) }
                         })
-                    })
+                    }, 60, TimeUnit.SECONDS)
                 }
                 "dashboard" -> {
                     val remote = Tasks.await(transport.fetch(session.household), 30, TimeUnit.SECONDS)
@@ -87,7 +87,7 @@ class SharedSyncWorker(context: Context, params: WorkerParameters) : Worker(cont
             val role = SharedSetup(context).role() ?: return
             val request = OneTimeWorkRequestBuilder<SharedSyncWorker>()
             if (role == "owner") request.setConstraints(constraints())
-            WorkManager.getInstance(context).enqueueUniqueWork(IMMEDIATE, ExistingWorkPolicy.KEEP, request.build())
+            WorkManager.getInstance(context).enqueueUniqueWork(IMMEDIATE, if (role == "owner") ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP, request.build())
         }
 
         fun cancel(context: Context) {
