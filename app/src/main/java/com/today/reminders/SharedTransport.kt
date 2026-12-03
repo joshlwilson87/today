@@ -73,8 +73,12 @@ class SharedTransport private constructor(private val app: FirebaseApp) {
 
     fun createPairingRequest(id: String): Task<Void> {
         require(id.matches(Regex("[a-f0-9]{32}")))
-        return db.collection("pairingRequests").document(id).set(
-            mapOf("viewerUid" to requireNotNull(uid()), "createdAt" to FieldValue.serverTimestamp()))
+        val request = db.collection("pairingRequests").document(id)
+        val viewerUid = requireNotNull(uid())
+        return db.runTransaction<Void> { transaction ->
+            transaction.set(request, mapOf("viewerUid" to viewerUid, "createdAt" to FieldValue.serverTimestamp()))
+            null
+        }
     }
 
     fun completePairingRequest(id: String, viewerUid: String, householdId: String): Task<Void?> {
@@ -94,7 +98,11 @@ class SharedTransport private constructor(private val app: FirebaseApp) {
     fun cancelPairingRequest(id: String): Task<Void> {
         require(id.matches(Regex("[a-f0-9]{32}")))
         requireNotNull(uid())
-        return db.collection("pairingRequests").document(id).delete()
+        val request = db.collection("pairingRequests").document(id)
+        return db.runTransaction<Void> { transaction ->
+            transaction.delete(request)
+            null
+        }
     }
 
     fun fetchPairingHousehold(id: String): Task<String?> {
@@ -139,7 +147,7 @@ class SharedTransport private constructor(private val app: FirebaseApp) {
             val legacy = prefs.getString("projectId", null) == projectId &&
                 prefs.getString("applicationId", null) == applicationId &&
                 prefs.getString("apiKey", null) == apiKey &&
-                !prefs.contains("token")
+                (!prefs.contains("token") || prefs.getBoolean("legacyFirebase", false))
             val name = if (legacy) "today-sharing" else "today-sharing-memory-$hash"
             val existing = FirebaseApp.getApps(context).firstOrNull { it.name == name }
             val app = existing ?: FirebaseApp.initializeApp(context, FirebaseOptions.Builder()

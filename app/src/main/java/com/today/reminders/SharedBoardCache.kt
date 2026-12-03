@@ -37,7 +37,7 @@ class SharedBoardCache(context: Context) {
     fun selectHousehold(household: String): Boolean = synchronized(lock) {
         require(household.isNotBlank())
         if (prefs.getString("household", null) == household) return@synchronized true
-        prefs.edit().clear().putString("household", household).commit()
+        prefs.edit().clear().putBoolean("dashboard", true).putString("household", household).commit()
     }
 
     fun accept(household: String, revision: Long, payload: String): Boolean = synchronized(lock) {
@@ -57,6 +57,11 @@ class SharedBoardCache(context: Context) {
 
     fun invalidate(status: String): Boolean = synchronized(lock) {
         prefs.edit().remove("payload").remove("revision").remove("receivedAt").putString("status", status).commit()
+    }
+
+    fun waitForHousehold(): Boolean = synchronized(lock) {
+        prefs.edit().clear().putBoolean("dashboard", true)
+            .putString("status", "Ready to connect to another household").commit()
     }
 
     fun clear(): Boolean = synchronized(lock) { prefs.edit().clear().commit() }

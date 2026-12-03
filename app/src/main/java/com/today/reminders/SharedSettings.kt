@@ -29,6 +29,8 @@ fun SharedSettings(close: () -> Unit) {
     var scannedRequest by remember { mutableStateOf<SharedPairing.Request?>(null) }
     var pairingId by remember { mutableStateOf<String?>(null) }
     var uid by remember { mutableStateOf(prefs.getString("uid", "").orEmpty()) }
+    val dashboard = remember { SharedBoardCache(context) }
+    var switching by remember { mutableStateOf(dashboard.isDashboard() && setup.role() == null) }
     var role by remember { mutableStateOf(setup.role()) }
     var consent by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -46,6 +48,20 @@ fun SharedSettings(close: () -> Unit) {
             }
         } catch (e: Exception) { busy = false; status = sharedFailure(e) }
     }
+    fun startPairing() {
+        if (!isSharedNetworkAvailable(context)) {
+            status = "Connect to the internet to generate a pairing code."
+            return
+        }
+        val id = SharedPairing.newRequestId()
+        runTask({ setup.transport(config()).createPairingRequest(id) }) {
+            pairingId = id
+            status = "Waiting for approval. This code lasts 10 minutes."
+        }
+    }
+    LaunchedEffect(Unit) {
+        if (role == null) uid = runCatching { setup.transport(config()).uid().orEmpty() }.getOrDefault("")
+    }
     LaunchedEffect(pairingId, uid, role) {
         val id = pairingId ?: return@LaunchedEffect
         if (uid.isBlank() || role != null) return@LaunchedEffect
@@ -58,18 +74,27 @@ fun SharedSettings(close: () -> Unit) {
                         com.google.android.gms.tasks.Tasks.await(transport.fetchPairingHousehold(id), 10, java.util.concurrent.TimeUnit.SECONDS)
                     }
                     if (!busy && pairingId == id && approvedHousehold != null && validSharedId(approvedHousehold)) {
-                        household = approvedHousehold
-                        pairingId = null
-                        runTask({ setup.enableDashboard(config(), approvedHousehold) }) {
+                        busy = true
+                        try {
+                            val activation = setup.enableDashboard(config(), approvedHousehold)
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                com.google.android.gms.tasks.Tasks.await(activation)
+                            }
+                            household = approvedHousehold
+                            pairingId = null
+                            switching = false
                             role = setup.role()
                             status = "Dashboard connected."
+                            transport.cancelPairingRequest(id)
+                            return@LaunchedEffect
+                        } finally {
+                            busy = false
                         }
-                        return@LaunchedEffect
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    status = "Waiting for approval. If connection fails, use manual pairing."
+                    status = if (!isSharedNetworkAvailable(context)) "Offline. Reconnect before the code expires." else sharedFailure(e)
                 }
             }
             kotlinx.coroutines.delay(3000)
@@ -82,7 +107,7 @@ fun SharedSettings(close: () -> Unit) {
     }
     AlertDialog(onDismissRequest = { if (!busy && pairingId == null) close() }, title = { Text("Shared Today") },
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Optional sharing with a family display.")
+            if (switching) Text("Connect this display to another household.")
             if (role == null) {
                 TextButton(onClick = { advanced = !advanced }, enabled = !busy && uid.isBlank()) { Text(if (advanced) "Hide connection settings" else "Advanced connection settings") }
                 if (advanced) {
@@ -90,29 +115,32 @@ fun SharedSettings(close: () -> Unit) {
                 OutlinedTextField(appId, { appId = it }, label = { Text("Firebase app ID") }, enabled = !busy && uid.isBlank())
                 OutlinedTextField(key, { key = it }, label = { Text("Firebase API key") }, enabled = !busy && uid.isBlank())
                 }
+                if (uid.isBlank()) {
                 OutlinedTextField(email, { email = it }, label = { Text("Email") }, enabled = !busy)
                 OutlinedTextField(password, { password = it }, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), enabled = !busy)
                 Row {
                     TextButton(enabled = !busy && pairingId == null, onClick = { runTask({ setup.transport(config()).signIn(email.trim(), password) }) { uid = setup.transport(config()).uid().orEmpty(); password = "" } }) { Text("Sign in") }
                     TextButton(enabled = !busy && pairingId == null, onClick = { runTask({ setup.transport(config()).register(email.trim(), password) }) { uid = setup.transport(config()).uid().orEmpty(); password = "" } }) { Text("Create account") }
                 }
+                }
                 if (uid.isNotBlank()) {
                     if (pairingId == null) {
-                        Button(enabled = !busy, onClick = {
-                            val id = SharedPairing.newRequestId()
-                            runTask({ setup.transport(config()).createPairingRequest(id) }) {
-                                pairingId = id
-                                status = "Waiting for owner approval."
-                            }
-                        }) { Text("Connect this family display") }
+                        Button(enabled = !busy, onClick = { startPairing() }) {
+                            Text(if (switching) "Generate pairing QR code" else "Connect this family display")
+                        }
                     } else {
                         pairingId?.let { id -> PairingQrImage(SharedPairing.encodeRequest(SharedPairing.Request(id, uid))) }
                         Text("Scan this code from the owner's phone and approve. This display will connect automatically.")
                         TextButton(enabled = !busy, onClick = {
                             val id = pairingId
-                            if (id != null) runTask({ setup.transport(config()).cancelPairingRequest(id) }) {
+                            if (id != null && isSharedNetworkAvailable(context)) {
+                                runTask({ setup.transport(config()).cancelPairingRequest(id) }) {
+                                    pairingId = null
+                                    status = "Pairing cancelled. An approval already granted can be revoked by the owner."
+                                }
+                            } else {
                                 pairingId = null
-                                status = "Pairing request cancelled. Any prior approval can be revoked by the owner."
+                                status = "Pairing stopped on this display. The offline code expires within 10 minutes."
                             }
                         }) { Text("Cancel pairing") }
                     }
@@ -129,6 +157,7 @@ fun SharedSettings(close: () -> Unit) {
                             uid = ""; pairingId = null; consent = false; ownerHousehold = null
                         }.onFailure { status = "Check configuration and sign-in." }
                     }) { Text("Sign out") }
+                    if (!switching) {
                     Row { Checkbox(consent, { consent = it }, enabled = !busy); Text("Share all reminders and school calendars with approved viewers.") }
                     Button(enabled = consent && !busy && pairingId == null, onClick = {
                         val id = ownerHousehold ?: java.util.UUID.randomUUID().toString().also { ownerHousehold = it }
@@ -138,6 +167,7 @@ fun SharedSettings(close: () -> Unit) {
                         household = household.trim()
                         runTask({ setup.reconnectOwner(config(), household, consent) }) { role = setup.role() }
                     }) { Text("Reconnect as owner") }
+                    }
                     if (manual) Button(enabled = !busy && pairingId == null && validSharedId(household.trim()), onClick = {
                         runTask({ setup.enableDashboard(config(), household.trim()) }) { role = setup.role() }
                     }) { Text("Connect as dashboard") }
@@ -156,7 +186,7 @@ fun SharedSettings(close: () -> Unit) {
                                     val raw = barcode.rawValue.orEmpty()
                                     scannedRequest = SharedPairing.decodeRequest(raw)
                                     val decoded = scannedRequest?.viewerUid ?: SharedPairing.decode(raw)
-                                    if (decoded != null) { viewer = decoded; status = "Viewer scanned. Tap Approve viewer to grant access." }
+                                    if (decoded != null) { viewer = decoded; status = "Viewer scanned. Tap Approve display to grant access." }
                                     else { viewer = ""; status = "Not a Today viewer code." }
                                 }.addOnFailureListener { status = "Scanner unavailable. Enter the viewer ID manually." }
                         }.onFailure { status = "Scanner unavailable. Enter the viewer ID manually." }
@@ -174,7 +204,21 @@ fun SharedSettings(close: () -> Unit) {
                     }) { Text("Revoke display access") }
                 }
                 TextButton(enabled = !busy, onClick = { SharedSyncWorker.request(context); status = "Sync requested." }) { Text("Sync now") }
-                TextButton(enabled = !busy, onClick = { runCatching { setup.disconnect() }.onSuccess { role = null; uid = ""; status = "Disconnected locally." }.onFailure { status = "Disconnect failed." } }) { Text(if (role == "dashboard") "Switch household or disconnect" else "Stop sharing from this phone") }
+                if (role == "dashboard") Button(enabled = !busy, onClick = {
+                    runCatching { setup.switchHousehold() }.onSuccess {
+                        uid = it.orEmpty()
+                        role = null
+                        household = ""
+                        switching = true
+                        manual = false
+                        status = if (uid.isBlank()) "Sign in to your display account." else ""
+                    }.onFailure { status = "Could not switch household." }
+                }) { Text("Switch household") }
+                if (role == "owner" || manual) TextButton(enabled = !busy, onClick = {
+                    runCatching { setup.disconnect() }.onSuccess {
+                        role = null; uid = ""; status = "Disconnected locally."
+                    }.onFailure { status = "Disconnect failed." }
+                }) { Text(if (role == "dashboard") "Disconnect and sign out" else "Stop sharing from this phone") }
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (status.isNotBlank()) Text(status)
@@ -198,7 +242,7 @@ private fun sharedFailure(error: Throwable?): String {
         "ERROR_EMAIL_ALREADY_IN_USE" -> "This account already exists. Use Sign in."
         "ERROR_INVALID_CREDENTIAL", "ERROR_WRONG_PASSWORD", "ERROR_USER_NOT_FOUND" -> "Check email and password."
         "ERROR_WEAK_PASSWORD" -> "Choose a stronger password."
-        "PERMISSION_DENIED" -> "Check board approval and database rules."
+        "PERMISSION_DENIED" -> "This code may have expired or the pairing rules may need updating. Generate a new code, or use manual pairing."
         else -> "Report this code for troubleshooting."
     }
 }

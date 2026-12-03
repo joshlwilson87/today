@@ -46,10 +46,12 @@ class SharedSetup(context: Context) {
         require(this.role() == null && validSharedId(household))
         val transport = transport(config)
         val uid = requireNotNull(transport.uid())
+        val legacy = prefs.getBoolean("legacyFirebase", false) || (savedConfig() == config && !prefs.contains("token"))
         val attempt = ++generation
         start(transport).onSuccessTask { result ->
             synchronized(lock) {
                 check(generation == attempt && this.role() == null && transport.uid() == uid)
+                val switching = cache.isDashboard()
                 try {
                     if (role == "dashboard") {
                         check(cache.selectHousehold(household))
@@ -60,17 +62,30 @@ class SharedSetup(context: Context) {
                     check(prefs.edit().clear().putString("projectId", config.projectId)
                         .putString("applicationId", config.applicationId).putString("apiKey", config.apiKey)
                         .putString("household", household).putString("uid", uid).putString("role", role)
-                        .putString("token", UUID.randomUUID().toString()).commit())
+                        .putString("token", UUID.randomUUID().toString()).putBoolean("legacyFirebase", legacy).commit())
                     SharedSyncWorker.schedule(app)
                 } catch (failure: Exception) {
-                    prefs.edit().clear().commit()
-                    cache.clear()
+                    prefs.edit().remove("role").remove("uid").remove("household").commit()
+                    if (switching) cache.waitForHousehold() else cache.clear()
                     throw failure
                 }
                 runCatching { Board.refresh(app) }
             }
             com.google.android.gms.tasks.Tasks.forResult(result)
         }
+    }
+
+    fun switchHousehold(): String? = synchronized(lock) {
+        val current = checkNotNull(session())
+        check(current.role == "dashboard")
+        val uid = transport(current.config).uid()?.takeIf { it == current.uid }
+        generation++
+        // Invalidate the old session before a listener or worker can write again.
+        check(prefs.edit().remove("household").remove("role").remove("uid").commit())
+        check(cache.waitForHousehold())
+        SharedSyncWorker.cancel(app)
+        Board.refresh(app)
+        uid
     }
 
     fun disconnect() = synchronized(lock) {

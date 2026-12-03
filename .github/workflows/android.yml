@@ -118,20 +118,27 @@ jobs:
           name: today-${{ (github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.channel == 'approved' || github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release(today):')) && 'approved' || 'experimental' }}
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+      - name: Fetch approved APK for in-place upgrade test
+        if: github.ref == 'refs/heads/feature/cozyla-shared-today'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download approved-76 --pattern today.apk --output "$RUNNER_TEMP/approved.apk"
+          echo "2ecc5c732620bfef0e5f2e8c3cf68a37958bc8d2cf3749b303ce6784fca86d8d  $RUNNER_TEMP/approved.apk" | sha256sum -c -
       - name: Enable KVM access
         if: github.ref == 'refs/heads/feature/cozyla-shared-today'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Smoke-test signed candidate on Android 35
+      - name: Test clean install and approved upgrade on Android 35
         if: github.ref == 'refs/heads/feature/cozyla-shared-today'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           arch: x86_64
           target: google_apis
-          script: bash tests/candidate-smoke.sh
+          script: bash tests/candidate-smoke.sh && bash tests/candidate-upgrade.sh
       - name: Publish isolated release candidate
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'candidate(today):')
         env:
@@ -172,3 +179,21 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --no-package-lock firebase-tools@14.27.0 firebase@11.10.0 @firebase/rules-unit-testing@4.0.1
       - run: npx --no-install firebase emulators:exec --project demo-today --only firestore "node --test rules.test.mjs"
+
+  experimental-release:
+    if: github.ref == 'refs/heads/feature/cozyla-shared-today' && github.event_name == 'push'
+    needs: [build, firestore-rules]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: today-experimental
+      - name: Publish signed experimental APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum today-candidate.apk | tee today-candidate.apk.sha256
+          gh release create "cozyla-experimental-${GITHUB_RUN_NUMBER}" today-candidate.apk today-candidate.apk.sha256             --prerelease --latest=false --title "Today Cozyla experimental ${GITHUB_RUN_NUMBER}"             --notes "Experimental signed Cozyla build. Install manually. Firebase pairing rules must be deployed separately."             --target "$GITHUB_SHA"

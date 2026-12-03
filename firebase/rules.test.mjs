@@ -107,3 +107,28 @@ test('expired requests cannot be approved and cancelled requests cannot be recre
   cancelledBatch.update(pairing(owner, cancelled), { household: h });
   await assertFails(cancelledBatch.commit());
 });
+
+test('one display can switch between separately approved owners and old access can be revoked', async () => {
+  const display = db('switch-display');
+  for (const [h, uid, id] of [
+    ['switch-first', 'switch-owner-one', 'd'.repeat(32)],
+    ['switch-second', 'switch-owner-two', 'e'.repeat(32)],
+  ]) {
+    const owner = db(uid);
+    await assertSucceeds(setDoc(household(owner, h), { ownerUid: uid }));
+    await assertSucceeds(setDoc(board(owner, h), snapshot(0, h)));
+    await assertFails(getDocFromServer(board(display, h)));
+    await assertSucceeds(setDoc(pairing(display, id), { viewerUid: 'switch-display', createdAt: serverTimestamp() }));
+    const approval = writeBatch(owner);
+    approval.set(member(owner, h, 'switch-display'), { approved: true });
+    approval.update(pairing(owner, id), { household: h });
+    await assertSucceeds(approval.commit());
+    const discovered = await assertSucceeds(getDocFromServer(pairing(display, id)));
+    const result = await assertSucceeds(getDocFromServer(board(display, discovered.data().household)));
+    if (result.data().payload !== h) throw Error('Wrong household board');
+    await assertSucceeds(deleteDoc(pairing(display, id)));
+  }
+  await assertSucceeds(deleteDoc(member(db('switch-owner-one'), 'switch-first', 'switch-display')));
+  await assertFails(getDocFromServer(board(display, 'switch-first')));
+  await assertSucceeds(getDocFromServer(board(display, 'switch-second')));
+});
