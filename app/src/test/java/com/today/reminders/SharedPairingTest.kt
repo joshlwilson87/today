@@ -4,6 +4,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SharedPairingTest {
+    @Test fun temporaryCodeRoundTrip() {
+        val request = SharedPairing.Request(SharedPairing.newRequestId(), "Viewer123")
+        assertTrue(request.id.matches(Regex("[a-f0-9]{32}")))
+        assertEquals(request, SharedPairing.decodeRequest(SharedPairing.encodeRequest(request)))
+        assertNull(SharedPairing.decode(SharedPairing.encodeRequest(request)))
+    }
+
+    @Test fun temporaryCodeValidation() {
+        val id = "a".repeat(32)
+        listOf("today-viewer:v2:", "today-viewer:v2:short:Viewer",
+            "today-viewer:v2:$id:", "today-viewer:v2:$id:bad/uid",
+            "today-viewer:v2:$id:Viewer:extra",
+            SharedPairing.encode("Viewer")).forEach {
+            assertNull(it, SharedPairing.decodeRequest(it))
+        }
+    }
+
     @Test fun roundTrip() {
         val uid = "AbC123_x-Y"
         assertEquals(uid, SharedPairing.decode(SharedPairing.encode(uid)))
