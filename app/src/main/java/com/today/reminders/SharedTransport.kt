@@ -77,7 +77,7 @@ class SharedTransport private constructor(private val app: FirebaseApp) {
             mapOf("viewerUid" to requireNotNull(uid()), "createdAt" to FieldValue.serverTimestamp()))
     }
 
-    fun completePairingRequest(id: String, viewerUid: String, householdId: String): Task<Void> {
+    fun completePairingRequest(id: String, viewerUid: String, householdId: String): Task<Void?> {
         require(id.matches(Regex("[a-f0-9]{32}")))
         requireNotNull(uid())
         val request = db.collection("pairingRequests").document(id)
