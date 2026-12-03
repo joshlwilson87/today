@@ -58,9 +58,19 @@ fun SharedDashboard() {
         prefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    DisposableEffect(context) {
-        val setup = SharedSetup(context)
-        val session = setup.session()
+    val setup = remember(context) { SharedSetup(context) }
+    var currentSession by remember(setup) { mutableStateOf(setup.session()) }
+    DisposableEffect(setup) {
+        val prefs = context.getSharedPreferences("shared_sync", 0)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            currentSession = setup.session()
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        currentSession = setup.session()
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    DisposableEffect(context, currentSession) {
+        val session = currentSession
         var active = true
         val registration = if (session?.role == "dashboard") runCatching {
             val transport = setup.transport(session.config)
