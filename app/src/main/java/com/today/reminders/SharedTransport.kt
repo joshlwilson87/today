@@ -91,6 +91,12 @@ class SharedTransport private constructor(private val app: FirebaseApp) {
         }
     }
 
+    fun cancelPairingRequest(id: String): Task<Void> {
+        require(id.matches(Regex("[a-f0-9]{32}")))
+        requireNotNull(uid())
+        return db.collection("pairingRequests").document(id).delete()
+    }
+
     fun fetchPairingHousehold(id: String): Task<String?> {
         require(id.matches(Regex("[a-f0-9]{32}")))
         val viewerUid = requireNotNull(uid())
