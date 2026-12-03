@@ -84,6 +84,7 @@ fun SharedSettings(close: () -> Unit) {
             } else {
                 Text(if (role == "owner") "Sharing enabled" else "Dashboard connected")
                 SelectionContainerText("Household ID: " + household)
+                if (role == "dashboard" && uid.isNotBlank()) ViewerPairingQr(uid)
                 if (role == "owner") {
                     OutlinedTextField(viewer, { viewer = it }, label = { Text("Viewer account ID") }, enabled = !busy)
                     TextButton(enabled = !busy, onClick = {
