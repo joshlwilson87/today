@@ -5,6 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -60,6 +61,7 @@ fun SharedSettings(close: () -> Unit) {
                 }
                 if (uid.isNotBlank()) {
                     SelectionContainerText("Account ID: " + uid)
+                    ViewerPairingQr(uid)
                     TextButton(enabled = !busy, onClick = {
                         runCatching { setup.transport(config()).signOut() }.onSuccess {
                             uid = ""; consent = false; ownerHousehold = null
@@ -84,6 +86,16 @@ fun SharedSettings(close: () -> Unit) {
                 SelectionContainerText("Household ID: " + household)
                 if (role == "owner") {
                     OutlinedTextField(viewer, { viewer = it }, label = { Text("Viewer account ID") }, enabled = !busy)
+                    TextButton(enabled = !busy, onClick = {
+                        runCatching {
+                            com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(context).startScan()
+                                .addOnSuccessListener { barcode ->
+                                    val decoded = SharedPairing.decode(barcode.rawValue.orEmpty())
+                                    if (decoded != null) { viewer = decoded; status = "Viewer scanned. Tap Approve viewer to grant access." }
+                                    else status = "Not a Today viewer code."
+                                }.addOnFailureListener { status = "Scanner unavailable. Enter the viewer ID manually." }
+                        }.onFailure { status = "Scanner unavailable. Enter the viewer ID manually." }
+                    }) { Text("Scan viewer QR") }
                     TextButton(enabled = !busy && viewer.isNotBlank(), onClick = {
                         runTask({ setup.transport(config()).approve(household, viewer.trim()) }) { status = "Viewer approved." }
                     }) { Text("Approve viewer") }
@@ -118,5 +130,31 @@ private fun sharedFailure(error: Throwable?): String {
         "ERROR_WEAK_PASSWORD" -> "Choose a stronger password."
         "PERMISSION_DENIED" -> "Check board approval and database rules."
         else -> "Report this code for troubleshooting."
+    }
+}
+
+@Composable
+private fun ViewerPairingQr(uid: String) {
+    var visible by remember(uid) { mutableStateOf(false) }
+    TextButton(onClick = { visible = !visible }) { Text(if (visible) "Hide pairing QR" else "Show pairing QR") }
+    if (visible) {
+        val bitmap = remember(uid) {
+            runCatching {
+                val matrix = com.google.zxing.qrcode.QRCodeWriter().encode(
+                    SharedPairing.encode(uid), com.google.zxing.BarcodeFormat.QR_CODE, 512, 512)
+                android.graphics.Bitmap.createBitmap(512, 512, android.graphics.Bitmap.Config.ARGB_8888).apply {
+                    val pixels = IntArray(512 * 512) { i ->
+                        if (matrix[i % 512, i / 512]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+                    }
+                    setPixels(pixels, 0, 512, 0, 0, 512, 512)
+                }
+            }.getOrNull()
+        }
+        if (bitmap != null) {
+            androidx.compose.foundation.Image(
+                bitmap = bitmap.asImageBitmap(), contentDescription = "Viewer pairing QR code",
+                modifier = Modifier.size(220.dp))
+            Text("Scan from the owner's Shared Today settings, then approve the viewer.")
+        } else Text("QR unavailable. Use the account ID above.")
     }
 }
