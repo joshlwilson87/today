@@ -26,6 +26,7 @@ fun SharedSettings(close: () -> Unit) {
     var ownerHousehold by remember { mutableStateOf<String?>(null) }
     var viewer by remember { mutableStateOf("") }
     var scannedRequest by remember { mutableStateOf<SharedPairing.Request?>(null) }
+    var pairingId by remember { mutableStateOf<String?>(null) }
     var uid by remember { mutableStateOf(prefs.getString("uid", "").orEmpty()) }
     var role by remember { mutableStateOf(setup.role()) }
     var consent by remember { mutableStateOf(false) }
@@ -44,6 +45,39 @@ fun SharedSettings(close: () -> Unit) {
             }
         } catch (e: Exception) { busy = false; status = sharedFailure(e) }
     }
+    LaunchedEffect(pairingId, uid, role) {
+        val id = pairingId ?: return@LaunchedEffect
+        if (uid.isBlank() || role != null) return@LaunchedEffect
+        val transport = setup.transport(config())
+        val deadline = android.os.SystemClock.elapsedRealtime() + 600_000L
+        while (pairingId == id && android.os.SystemClock.elapsedRealtime() < deadline) {
+            if (!busy) {
+                try {
+                    val approvedHousehold = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        com.google.android.gms.tasks.Tasks.await(transport.fetchPairingHousehold(id), 10, java.util.concurrent.TimeUnit.SECONDS)
+                    }
+                    if (pairingId == id && approvedHousehold != null && validSharedId(approvedHousehold)) {
+                        household = approvedHousehold
+                        pairingId = null
+                        runTask({ setup.enableDashboard(config(), approvedHousehold) }) {
+                            role = setup.role()
+                            status = "Dashboard connected."
+                        }
+                        return@LaunchedEffect
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    status = "Waiting for approval. If connection fails, use manual pairing."
+                }
+            }
+            kotlinx.coroutines.delay(3000)
+        }
+        if (pairingId == id) {
+            pairingId = null
+            status = "Pairing expired. Generate another code."
+        }
+    }
     AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text("Shared Today") },
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Optional sharing with a family display.")
@@ -57,28 +91,41 @@ fun SharedSettings(close: () -> Unit) {
                 OutlinedTextField(email, { email = it }, label = { Text("Email") }, enabled = !busy)
                 OutlinedTextField(password, { password = it }, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), enabled = !busy)
                 Row {
-                    TextButton(enabled = !busy, onClick = { runTask({ setup.transport(config()).signIn(email.trim(), password) }) { uid = setup.transport(config()).uid().orEmpty(); password = "" } }) { Text("Sign in") }
-                    TextButton(enabled = !busy, onClick = { runTask({ setup.transport(config()).register(email.trim(), password) }) { uid = setup.transport(config()).uid().orEmpty(); password = "" } }) { Text("Register") }
+                    TextButton(enabled = !busy && pairingId == null, onClick = { runTask({ setup.transport(config()).signIn(email.trim(), password) }) { uid = setup.transport(config()).uid().orEmpty(); password = "" } }) { Text("Sign in") }
+                    TextButton(enabled = !busy && pairingId == null, onClick = { runTask({ setup.transport(config()).register(email.trim(), password) }) { uid = setup.transport(config()).uid().orEmpty(); password = "" } }) { Text("Register") }
                 }
                 if (uid.isNotBlank()) {
                     SelectionContainerText("Account ID: " + uid)
+                    if (pairingId == null) {
+                        Button(enabled = !busy, onClick = {
+                            val id = SharedPairing.newRequestId()
+                            runTask({ setup.transport(config()).createPairingRequest(id) }) {
+                                pairingId = id
+                                status = "Waiting for owner approval."
+                            }
+                        }) { Text("Pair this display automatically") }
+                    } else {
+                        pairingId?.let { id -> PairingQrImage(SharedPairing.encodeRequest(SharedPairing.Request(id, uid))) }
+                        Text("Scan this code from the owner's phone and approve. This display will connect automatically.")
+                        TextButton(enabled = !busy, onClick = { pairingId = null; status = "Pairing cancelled locally." }) { Text("Cancel pairing") }
+                    }
                     ViewerPairingQr(uid)
                     TextButton(enabled = !busy, onClick = {
                         runCatching { setup.transport(config()).signOut() }.onSuccess {
-                            uid = ""; consent = false; ownerHousehold = null
+                            uid = ""; pairingId = null; consent = false; ownerHousehold = null
                         }.onFailure { status = "Check configuration and sign-in." }
                     }) { Text("Sign out") }
                     OutlinedTextField(household, { household = it }, label = { Text("Household ID") }, enabled = !busy)
                     Row { Checkbox(consent, { consent = it }, enabled = !busy); Text("Share all reminders and school calendars with approved viewers.") }
-                    Button(enabled = consent && !busy, onClick = {
+                    Button(enabled = consent && !busy && pairingId == null, onClick = {
                         val id = ownerHousehold ?: java.util.UUID.randomUUID().toString().also { ownerHousehold = it }
                         runTask({ setup.enableOwner(config(), id, consent) }) { household = id; role = setup.role() }
                     }) { Text("Create shared board") }
-                    TextButton(enabled = consent && !busy && validSharedId(household.trim()), onClick = {
+                    TextButton(enabled = consent && !busy && pairingId == null && validSharedId(household.trim()), onClick = {
                         household = household.trim()
                         runTask({ setup.reconnectOwner(config(), household, consent) }) { role = setup.role() }
                     }) { Text("Reconnect as owner") }
-                    Button(enabled = !busy && validSharedId(household.trim()), onClick = {
+                    Button(enabled = !busy && pairingId == null && validSharedId(household.trim()), onClick = {
                         runTask({ setup.enableDashboard(config(), household.trim()) }) { role = setup.role() }
                     }) { Text("Connect as dashboard") }
                 }
@@ -96,7 +143,7 @@ fun SharedSettings(close: () -> Unit) {
                                     scannedRequest = SharedPairing.decodeRequest(raw)
                                     val decoded = scannedRequest?.viewerUid ?: SharedPairing.decode(raw)
                                     if (decoded != null) { viewer = decoded; status = "Viewer scanned. Tap Approve viewer to grant access." }
-                                    else status = "Not a Today viewer code."
+                                    else { viewer = ""; status = "Not a Today viewer code." }
                                 }.addOnFailureListener { status = "Scanner unavailable. Enter the viewer ID manually." }
                         }.onFailure { status = "Scanner unavailable. Enter the viewer ID manually." }
                     }) { Text("Scan viewer QR") }
@@ -147,23 +194,28 @@ private fun ViewerPairingQr(uid: String) {
     var visible by remember(uid) { mutableStateOf(false) }
     TextButton(onClick = { visible = !visible }) { Text(if (visible) "Hide pairing QR" else "Show pairing QR") }
     if (visible) {
-        val bitmap = remember(uid) {
-            runCatching {
-                val matrix = com.google.zxing.qrcode.QRCodeWriter().encode(
-                    SharedPairing.encode(uid), com.google.zxing.BarcodeFormat.QR_CODE, 512, 512)
-                android.graphics.Bitmap.createBitmap(512, 512, android.graphics.Bitmap.Config.ARGB_8888).apply {
-                    val pixels = IntArray(512 * 512) { i ->
-                        if (matrix[i % 512, i / 512]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
-                    }
-                    setPixels(pixels, 0, 512, 0, 0, 512, 512)
-                }
-            }.getOrNull()
-        }
-        if (bitmap != null) {
-            androidx.compose.foundation.Image(
-                bitmap = bitmap.asImageBitmap(), contentDescription = "Viewer pairing QR code",
-                modifier = Modifier.size(220.dp))
-            Text("Scan from the owner's Shared Today settings, then approve the viewer.")
-        } else Text("QR unavailable. Use the account ID above.")
+        PairingQrImage(SharedPairing.encode(uid))
+        Text("Scan from the owner's Shared Today settings, then approve the viewer.")
     }
+}
+
+@Composable
+private fun PairingQrImage(payload: String) {
+    val bitmap = remember(payload) {
+        runCatching {
+            val matrix = com.google.zxing.qrcode.QRCodeWriter().encode(
+                payload, com.google.zxing.BarcodeFormat.QR_CODE, 512, 512)
+            android.graphics.Bitmap.createBitmap(512, 512, android.graphics.Bitmap.Config.ARGB_8888).apply {
+                val pixels = IntArray(512 * 512) { i ->
+                    if (matrix[i % 512, i / 512]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+                }
+                setPixels(pixels, 0, 512, 0, 0, 512, 512)
+            }
+        }.getOrNull()
+    }
+    if (bitmap != null) {
+        androidx.compose.foundation.Image(
+            bitmap = bitmap.asImageBitmap(), contentDescription = "Viewer pairing QR code",
+            modifier = Modifier.size(220.dp))
+    } else Text("QR unavailable. Use manual pairing.")
 }
