@@ -16,3 +16,5 @@ dependencies {
  implementation("com.google.firebase:firebase-firestore")
  implementation("androidx.work:work-runtime-ktx:2.10.0")
 }
+
+dependencies { implementation("com.google.zxing:core:3.5.3"); implementation("com.google.android.gms:play-services-code-scanner:16.1.0") }
