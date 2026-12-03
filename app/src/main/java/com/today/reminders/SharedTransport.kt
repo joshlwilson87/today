@@ -71,6 +71,36 @@ class SharedTransport private constructor(private val app: FirebaseApp) {
         }
     }
 
+    fun createPairingRequest(id: String): Task<Void> {
+        require(id.matches(Regex("[a-f0-9]{32}")))
+        return db.collection("pairingRequests").document(id).set(
+            mapOf("viewerUid" to requireNotNull(uid()), "createdAt" to FieldValue.serverTimestamp()))
+    }
+
+    fun completePairingRequest(id: String, viewerUid: String, householdId: String): Task<Void> {
+        require(id.matches(Regex("[a-f0-9]{32}")))
+        requireNotNull(uid())
+        val request = db.collection("pairingRequests").document(id)
+        return db.runTransaction { transaction ->
+            val snapshot = transaction.get(request)
+            check(snapshot.getString("viewerUid") == viewerUid)
+            check(snapshot.getString("household") == null)
+            transaction.set(viewer(householdId, viewerUid), mapOf("approved" to true))
+            transaction.update(request, "household", householdId)
+            null
+        }
+    }
+
+    fun fetchPairingHousehold(id: String): Task<String?> {
+        require(id.matches(Regex("[a-f0-9]{32}")))
+        val viewerUid = requireNotNull(uid())
+        return db.collection("pairingRequests").document(id).get(Source.SERVER).continueWith { task ->
+            val snapshot = requireNotNull(task.result)
+            check(snapshot.getString("viewerUid") == viewerUid)
+            snapshot.getString("household")
+        }
+    }
+
     data class RemoteBoard(val revision: Long, val payload: String)
 
     fun fetch(id: String): Task<RemoteBoard?> {
