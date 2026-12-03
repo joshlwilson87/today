@@ -20,6 +20,7 @@ fun SharedSettings(close: () -> Unit) {
     var appId by remember { mutableStateOf(prefs.getString("applicationId", "1:39109733074:android:bab3c081584f28b353db0b").orEmpty()) }
     var key by remember { mutableStateOf(prefs.getString("apiKey", "AIzaSyCuWt4LYS1AHGtpLg-MEyf-60dkLQDzHuQ").orEmpty()) }
     var advanced by remember { mutableStateOf(false) }
+    var manual by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var household by remember { mutableStateOf(prefs.getString("household", "").orEmpty()) }
@@ -93,10 +94,9 @@ fun SharedSettings(close: () -> Unit) {
                 OutlinedTextField(password, { password = it }, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), enabled = !busy)
                 Row {
                     TextButton(enabled = !busy && pairingId == null, onClick = { runTask({ setup.transport(config()).signIn(email.trim(), password) }) { uid = setup.transport(config()).uid().orEmpty(); password = "" } }) { Text("Sign in") }
-                    TextButton(enabled = !busy && pairingId == null, onClick = { runTask({ setup.transport(config()).register(email.trim(), password) }) { uid = setup.transport(config()).uid().orEmpty(); password = "" } }) { Text("Register") }
+                    TextButton(enabled = !busy && pairingId == null, onClick = { runTask({ setup.transport(config()).register(email.trim(), password) }) { uid = setup.transport(config()).uid().orEmpty(); password = "" } }) { Text("Create account") }
                 }
                 if (uid.isNotBlank()) {
-                    SelectionContainerText("Account ID: " + uid)
                     if (pairingId == null) {
                         Button(enabled = !busy, onClick = {
                             val id = SharedPairing.newRequestId()
@@ -104,7 +104,7 @@ fun SharedSettings(close: () -> Unit) {
                                 pairingId = id
                                 status = "Waiting for owner approval."
                             }
-                        }) { Text("Pair this display automatically") }
+                        }) { Text("Connect this family display") }
                     } else {
                         pairingId?.let { id -> PairingQrImage(SharedPairing.encodeRequest(SharedPairing.Request(id, uid))) }
                         Text("Scan this code from the owner's phone and approve. This display will connect automatically.")
@@ -116,32 +116,39 @@ fun SharedSettings(close: () -> Unit) {
                             }
                         }) { Text("Cancel pairing") }
                     }
-                    if (pairingId == null) ViewerPairingQr(uid)
+                    if (pairingId == null) {
+                        TextButton(enabled = !busy, onClick = { manual = !manual }) { Text(if (manual) "Hide manual pairing" else "Manual pairing options") }
+                    }
+                    if (manual && pairingId == null) {
+                        SelectionContainerText("Account ID: " + uid)
+                        ViewerPairingQr(uid)
+                        OutlinedTextField(household, { household = it }, label = { Text("Household ID") }, enabled = !busy)
+                    }
                     TextButton(enabled = !busy && pairingId == null, onClick = {
                         runCatching { setup.transport(config()).signOut() }.onSuccess {
                             uid = ""; pairingId = null; consent = false; ownerHousehold = null
                         }.onFailure { status = "Check configuration and sign-in." }
                     }) { Text("Sign out") }
-                    OutlinedTextField(household, { household = it }, label = { Text("Household ID") }, enabled = !busy)
                     Row { Checkbox(consent, { consent = it }, enabled = !busy); Text("Share all reminders and school calendars with approved viewers.") }
                     Button(enabled = consent && !busy && pairingId == null, onClick = {
                         val id = ownerHousehold ?: java.util.UUID.randomUUID().toString().also { ownerHousehold = it }
                         runTask({ setup.enableOwner(config(), id, consent) }) { household = id; role = setup.role() }
-                    }) { Text("Create shared board") }
-                    TextButton(enabled = consent && !busy && pairingId == null && validSharedId(household.trim()), onClick = {
+                    }) { Text("Share reminders from this phone") }
+                    if (manual) TextButton(enabled = consent && !busy && pairingId == null && validSharedId(household.trim()), onClick = {
                         household = household.trim()
                         runTask({ setup.reconnectOwner(config(), household, consent) }) { role = setup.role() }
                     }) { Text("Reconnect as owner") }
-                    Button(enabled = !busy && pairingId == null && validSharedId(household.trim()), onClick = {
+                    if (manual) Button(enabled = !busy && pairingId == null && validSharedId(household.trim()), onClick = {
                         runTask({ setup.enableDashboard(config(), household.trim()) }) { role = setup.role() }
                     }) { Text("Connect as dashboard") }
                 }
             } else {
                 Text(if (role == "owner") "Sharing enabled" else "Dashboard connected")
-                SelectionContainerText("Household ID: " + household)
-                if (role == "dashboard" && uid.isNotBlank()) ViewerPairingQr(uid)
+                TextButton(onClick = { manual = !manual }, enabled = !busy) { Text(if (manual) "Hide technical details" else "Manual connection options") }
+                if (manual) SelectionContainerText("Household ID: " + household)
+                if (manual && role == "dashboard" && uid.isNotBlank()) ViewerPairingQr(uid)
                 if (role == "owner") {
-                    OutlinedTextField(viewer, { viewer = it; scannedRequest = null }, label = { Text("Viewer account ID") }, enabled = !busy)
+                    if (manual) OutlinedTextField(viewer, { viewer = it; scannedRequest = null }, label = { Text("Viewer account ID") }, enabled = !busy)
                     TextButton(enabled = !busy, onClick = {
                         runCatching {
                             com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(context).startScan()
@@ -153,7 +160,7 @@ fun SharedSettings(close: () -> Unit) {
                                     else { viewer = ""; status = "Not a Today viewer code." }
                                 }.addOnFailureListener { status = "Scanner unavailable. Enter the viewer ID manually." }
                         }.onFailure { status = "Scanner unavailable. Enter the viewer ID manually." }
-                    }) { Text("Scan viewer QR") }
+                    }) { Text("Scan family display QR") }
                     TextButton(enabled = !busy && viewer.isNotBlank(), onClick = {
                         val request = scannedRequest
                         if (request != null) {
@@ -161,13 +168,13 @@ fun SharedSettings(close: () -> Unit) {
                                 scannedRequest = null; status = "Viewer approved. The display can now connect."
                             }
                         } else runTask({ setup.transport(config()).approve(household, viewer.trim()) }) { status = "Viewer approved." }
-                    }) { Text("Approve viewer") }
-                    TextButton(enabled = !busy && viewer.isNotBlank(), onClick = {
+                    }) { Text("Approve display") }
+                    if (manual) TextButton(enabled = !busy && viewer.isNotBlank(), onClick = {
                         runTask({ setup.transport(config()).revoke(household, viewer.trim()) }) { status = "Viewer revoked." }
-                    }) { Text("Revoke viewer") }
+                    }) { Text("Revoke display access") }
                 }
                 TextButton(enabled = !busy, onClick = { SharedSyncWorker.request(context); status = "Sync requested." }) { Text("Sync now") }
-                TextButton(enabled = !busy, onClick = { runCatching { setup.disconnect() }.onSuccess { role = null; uid = ""; status = "Disconnected locally." }.onFailure { status = "Disconnect failed." } }) { Text("Disconnect this device") }
+                TextButton(enabled = !busy, onClick = { runCatching { setup.disconnect() }.onSuccess { role = null; uid = ""; status = "Disconnected locally." }.onFailure { status = "Disconnect failed." } }) { Text(if (role == "dashboard") "Switch household or disconnect" else "Stop sharing from this phone") }
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (status.isNotBlank()) Text(status)
