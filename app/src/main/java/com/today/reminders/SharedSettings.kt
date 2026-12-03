@@ -25,6 +25,7 @@ fun SharedSettings(close: () -> Unit) {
     var household by remember { mutableStateOf(prefs.getString("household", "").orEmpty()) }
     var ownerHousehold by remember { mutableStateOf<String?>(null) }
     var viewer by remember { mutableStateOf("") }
+    var scannedRequest by remember { mutableStateOf<SharedPairing.Request?>(null) }
     var uid by remember { mutableStateOf(prefs.getString("uid", "").orEmpty()) }
     var role by remember { mutableStateOf(setup.role()) }
     var consent by remember { mutableStateOf(false) }
@@ -86,19 +87,26 @@ fun SharedSettings(close: () -> Unit) {
                 SelectionContainerText("Household ID: " + household)
                 if (role == "dashboard" && uid.isNotBlank()) ViewerPairingQr(uid)
                 if (role == "owner") {
-                    OutlinedTextField(viewer, { viewer = it }, label = { Text("Viewer account ID") }, enabled = !busy)
+                    OutlinedTextField(viewer, { viewer = it; scannedRequest = null }, label = { Text("Viewer account ID") }, enabled = !busy)
                     TextButton(enabled = !busy, onClick = {
                         runCatching {
                             com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(context).startScan()
                                 .addOnSuccessListener { barcode ->
-                                    val decoded = SharedPairing.decode(barcode.rawValue.orEmpty())
+                                    val raw = barcode.rawValue.orEmpty()
+                                    scannedRequest = SharedPairing.decodeRequest(raw)
+                                    val decoded = scannedRequest?.viewerUid ?: SharedPairing.decode(raw)
                                     if (decoded != null) { viewer = decoded; status = "Viewer scanned. Tap Approve viewer to grant access." }
                                     else status = "Not a Today viewer code."
                                 }.addOnFailureListener { status = "Scanner unavailable. Enter the viewer ID manually." }
                         }.onFailure { status = "Scanner unavailable. Enter the viewer ID manually." }
                     }) { Text("Scan viewer QR") }
                     TextButton(enabled = !busy && viewer.isNotBlank(), onClick = {
-                        runTask({ setup.transport(config()).approve(household, viewer.trim()) }) { status = "Viewer approved." }
+                        val request = scannedRequest
+                        if (request != null) {
+                            runTask({ setup.transport(config()).completePairingRequest(request.id, request.viewerUid, household) }) {
+                                scannedRequest = null; status = "Viewer approved. The display can now connect."
+                            }
+                        } else runTask({ setup.transport(config()).approve(household, viewer.trim()) }) { status = "Viewer approved." }
                     }) { Text("Approve viewer") }
                     TextButton(enabled = !busy && viewer.isNotBlank(), onClick = {
                         runTask({ setup.transport(config()).revoke(household, viewer.trim()) }) { status = "Viewer revoked." }
