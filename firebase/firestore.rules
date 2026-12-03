@@ -8,6 +8,25 @@ service cloud.firestore {
     function viewer(h) {
       return signedIn() && exists(/databases/$(database)/documents/households/$(h)/viewers/$(request.auth.uid));
     }
+    match /pairingRequests/{id} {
+      function pending() {
+        return resource.data.keys().hasOnly(['viewerUid','createdAt'])
+          && resource.data.createdAt + duration.value(10, 'm') > request.time;
+      }
+      allow create: if signedIn() && id.matches('[a-f0-9]{32}')
+        && request.resource.data.keys().hasOnly(['viewerUid','createdAt'])
+        && request.resource.data.viewerUid == request.auth.uid
+        && request.resource.data.createdAt == request.time;
+      allow get: if signedIn() && (resource.data.viewerUid == request.auth.uid || pending());
+      allow list: if false;
+      allow delete: if signedIn() && resource.data.viewerUid == request.auth.uid;
+      allow update: if signedIn() && pending()
+        && request.resource.data.keys().hasOnly(['viewerUid','createdAt','household'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['household'])
+        && request.resource.data.household is string
+        && owner(request.resource.data.household)
+        && getAfter(/databases/$(database)/documents/households/$(request.resource.data.household)/viewers/$(resource.data.viewerUid)).data.approved == true;
+    }
     match /households/{h} {
       allow create: if signedIn() && request.resource.data.keys().hasOnly(['ownerUid']) && request.resource.data.ownerUid == request.auth.uid;
       allow get: if owner(h) || viewer(h);
