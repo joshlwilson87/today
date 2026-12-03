@@ -56,7 +56,7 @@ fun SharedSettings(close: () -> Unit) {
                     val approvedHousehold = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         com.google.android.gms.tasks.Tasks.await(transport.fetchPairingHousehold(id), 10, java.util.concurrent.TimeUnit.SECONDS)
                     }
-                    if (pairingId == id && approvedHousehold != null && validSharedId(approvedHousehold)) {
+                    if (!busy && pairingId == id && approvedHousehold != null && validSharedId(approvedHousehold)) {
                         household = approvedHousehold
                         pairingId = null
                         runTask({ setup.enableDashboard(config(), approvedHousehold) }) {
@@ -73,12 +73,13 @@ fun SharedSettings(close: () -> Unit) {
             }
             kotlinx.coroutines.delay(3000)
         }
+        while (busy && pairingId == id) kotlinx.coroutines.delay(200)
         if (pairingId == id) {
             pairingId = null
             status = "Pairing expired. Generate another code."
         }
     }
-    AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text("Shared Today") },
+    AlertDialog(onDismissRequest = { if (!busy && pairingId == null) close() }, title = { Text("Shared Today") },
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Optional sharing with a family display.")
             if (role == null) {
@@ -107,10 +108,16 @@ fun SharedSettings(close: () -> Unit) {
                     } else {
                         pairingId?.let { id -> PairingQrImage(SharedPairing.encodeRequest(SharedPairing.Request(id, uid))) }
                         Text("Scan this code from the owner's phone and approve. This display will connect automatically.")
-                        TextButton(enabled = !busy, onClick = { pairingId = null; status = "Pairing cancelled locally." }) { Text("Cancel pairing") }
+                        TextButton(enabled = !busy, onClick = {
+                            val id = pairingId
+                            if (id != null) runTask({ setup.transport(config()).cancelPairingRequest(id) }) {
+                                pairingId = null
+                                status = "Pairing request cancelled. Any prior approval can be revoked by the owner."
+                            }
+                        }) { Text("Cancel pairing") }
                     }
-                    ViewerPairingQr(uid)
-                    TextButton(enabled = !busy, onClick = {
+                    if (pairingId == null) ViewerPairingQr(uid)
+                    TextButton(enabled = !busy && pairingId == null, onClick = {
                         runCatching { setup.transport(config()).signOut() }.onSuccess {
                             uid = ""; pairingId = null; consent = false; ownerHousehold = null
                         }.onFailure { status = "Check configuration and sign-in." }
@@ -164,7 +171,7 @@ fun SharedSettings(close: () -> Unit) {
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (status.isNotBlank()) Text(status)
-        } }, confirmButton = { TextButton(enabled = !busy, onClick = close) { Text("Done") } })
+        } }, confirmButton = { TextButton(enabled = !busy && pairingId == null, onClick = close) { Text("Done") } })
 }
 
 @Composable
