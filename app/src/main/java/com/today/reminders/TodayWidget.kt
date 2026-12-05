@@ -41,22 +41,25 @@ class TodayWidget : AppWidgetProvider() {
             }
             val open = PendingIntent.getActivity(context, 810, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             for (id in ids) {
-                val views = RemoteViews(context.packageName, R.layout.today_widget)
-                WidgetAppearance.apply(context, views)
                 val options = manager.getAppWidgetOptions(id)
                 val width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 180)
                 val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110)
+                val spaciousVerse = width >= 360 && height >= 220 && board != null && reminders.isEmpty() && verse != null && footer == verse
+                val views = RemoteViews(context.packageName, if (spaciousVerse) R.layout.today_widget_scripture else R.layout.today_widget)
+                WidgetAppearance.apply(context, views)
                 if (width >= 360 && height >= 220) {
                     views.setTextViewTextSize(R.id.widget_heading, TypedValue.COMPLEX_UNIT_SP, 38f)
                     views.setTextViewTextSize(R.id.widget_body, TypedValue.COMPLEX_UNIT_SP, 23f)
-                    views.setTextViewTextSize(R.id.widget_footer, TypedValue.COMPLEX_UNIT_SP, 17f)
+                    if (!spaciousVerse) views.setTextViewTextSize(R.id.widget_footer, TypedValue.COMPLEX_UNIT_SP, 17f)
                 }
                 val maxLines = ((height - 105) / if (width >= 360 && height >= 220) 32 else 25).coerceAtLeast(1)
                 val display = if (lines.size > maxLines) lines.take(maxLines - 1) +
                     "Open Today for ${lines.size - maxLines + 1} more" else lines
                 views.setInt(R.id.widget_body, "setMaxLines", maxLines)
                 views.setTextViewText(R.id.widget_body, display.joinToString("\n"))
-                if (board != null && reminders.isEmpty() && verse != null && footer == verse && height < 220) {
+                if (spaciousVerse) {
+                    views.setViewVisibility(R.id.widget_body, View.GONE)
+                } else if (board != null && reminders.isEmpty() && verse != null && footer == verse && height < 220) {
                     views.setViewVisibility(R.id.widget_body, View.GONE)
                     views.setTextViewTextSize(R.id.widget_footer, TypedValue.COMPLEX_UNIT_SP, 13f)
                     val gap = (6 * context.resources.displayMetrics.density).toInt()
