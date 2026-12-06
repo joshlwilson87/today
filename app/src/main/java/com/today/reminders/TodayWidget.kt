@@ -8,6 +8,10 @@ import android.content.Intent
 import android.widget.RemoteViews
 import android.util.TypedValue
 import android.view.View
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.Layout
+import android.graphics.Typeface
 import java.time.LocalDate
 
 class TodayWidget : AppWidgetProvider() {
@@ -52,11 +56,50 @@ class TodayWidget : AppWidgetProvider() {
                     views.setTextViewTextSize(R.id.widget_body, TypedValue.COMPLEX_UNIT_SP, 23f)
                     if (!spaciousVerse) views.setTextViewTextSize(R.id.widget_footer, TypedValue.COMPLEX_UNIT_SP, 17f)
                 }
-                val maxLines = ((height - 105) / if (width >= 360 && height >= 220) 32 else 25).coerceAtLeast(1)
-                val display = if (lines.size > maxLines) lines.take(maxLines - 1) +
-                    "Open Today for ${lines.size - maxLines + 1} more" else lines
-                views.setInt(R.id.widget_body, "setMaxLines", maxLines)
-                views.setTextViewText(R.id.widget_body, display.joinToString("\n"))
+                var shownFooter = footer
+                if (reminders.isNotEmpty()) {
+                    val metrics = context.resources.displayMetrics
+                    fun dp(value: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, metrics)
+                    fun sp(value: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value.toFloat(), metrics)
+                    fun measured(text: String, size: Int, contentWidth: Int, spacing: Float, serif: Boolean = false): Int {
+                        val paint = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            textSize = sp(size)
+                            typeface = if (serif) Typeface.create("serif", Typeface.ITALIC) else Typeface.DEFAULT
+                        }
+                        return StaticLayout.Builder.obtain(text, 0, text.length, paint, contentWidth.coerceAtLeast(1))
+                            .setIncludePad(true).setLineSpacing(dp(spacing), 1f).build().height
+                    }
+                    val large = width >= 360 && height >= 220
+                    val keepWarning = dashboard && (snapshot == null || !isSharedNetworkAvailable(context) ||
+                        cache.status() != null || System.currentTimeMillis() - snapshot.receivedAt > 3_600_000L)
+                    val fit = WidgetFit.choose(reminders, if (large) 23 else 17) { body, size, compact ->
+                        val contentWidth = dp((width - 48).toFloat()).toInt()
+                        val heading = maxOf(dp(32f).toInt(), measured("today.", if (compact) 22 else if (large) 38 else 30, contentWidth, 0f, true))
+                        val footerHeight = if (compact && !keepWarning) 0 else
+                            measured(footer, if (compact) 12 else 17, contentWidth, 0f, true) +
+                                dp(if (compact) 12f else 27f).toInt()
+                        val total = dp(48f).toInt() + heading + footerHeight +
+                            dp(if (compact) 8f else 28f).toInt() +
+                            measured(body, size, contentWidth, 8f)
+                        total <= dp(height.toFloat()).toInt()
+                    }
+                    views.setTextViewTextSize(R.id.widget_body, TypedValue.COMPLEX_UNIT_SP, fit.sizeSp.toFloat())
+                    views.setInt(R.id.widget_body, "setMaxLines", Int.MAX_VALUE)
+                    views.setTextViewText(R.id.widget_body, fit.text)
+                    if (fit.compact) {
+                        views.setTextViewTextSize(R.id.widget_heading, TypedValue.COMPLEX_UNIT_SP, 22f)
+                        views.setViewPadding(R.id.widget_body, 0, dp(4f).toInt(), 0, dp(4f).toInt())
+                        if (!keepWarning) {
+                            views.setViewVisibility(R.id.widget_footer, View.GONE)
+                            views.setViewVisibility(R.id.widget_rule, View.GONE)
+                        } else {
+                            views.setTextViewTextSize(R.id.widget_footer, TypedValue.COMPLEX_UNIT_SP, 12f)
+                            views.setViewPadding(R.id.widget_footer, 0, dp(5f).toInt(), 0, dp(5f).toInt())
+                        }
+                    }
+                } else {
+                    views.setTextViewText(R.id.widget_body, lines.joinToString("\n"))
+                }
                 if (spaciousVerse) {
                     views.setViewVisibility(R.id.widget_body, View.GONE)
                 } else if (board != null && reminders.isEmpty() && verse != null && footer == verse && height < 220) {
