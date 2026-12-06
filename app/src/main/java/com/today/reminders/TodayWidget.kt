@@ -10,7 +10,6 @@ import android.util.TypedValue
 import android.view.View
 import android.text.StaticLayout
 import android.text.TextPaint
-import android.text.Layout
 import android.graphics.Typeface
 import java.time.LocalDate
 
@@ -49,14 +48,13 @@ class TodayWidget : AppWidgetProvider() {
                 val width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 180)
                 val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110)
                 val spaciousVerse = width >= 360 && height >= 220 && board != null && reminders.isEmpty() && verse != null && footer == verse
-                val views = RemoteViews(context.packageName, if (spaciousVerse) R.layout.today_widget_scripture else R.layout.today_widget)
+                var views = RemoteViews(context.packageName, if (spaciousVerse) R.layout.today_widget_scripture else R.layout.today_widget)
                 WidgetAppearance.apply(context, views)
                 if (width >= 360 && height >= 220) {
                     views.setTextViewTextSize(R.id.widget_heading, TypedValue.COMPLEX_UNIT_SP, 38f)
                     views.setTextViewTextSize(R.id.widget_body, TypedValue.COMPLEX_UNIT_SP, 23f)
                     if (!spaciousVerse) views.setTextViewTextSize(R.id.widget_footer, TypedValue.COMPLEX_UNIT_SP, 17f)
                 }
-                var shownFooter = footer
                 if (reminders.isNotEmpty()) {
                     val metrics = context.resources.displayMetrics
                     fun dp(value: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, metrics)
@@ -73,15 +71,19 @@ class TodayWidget : AppWidgetProvider() {
                     val keepWarning = dashboard && (snapshot == null || !isSharedNetworkAvailable(context) ||
                         cache.status() != null || System.currentTimeMillis() - snapshot.receivedAt > 3_600_000L)
                     val fit = WidgetFit.choose(reminders, if (large) 23 else 17) { body, size, compact ->
-                        val contentWidth = dp((width - 48).toFloat()).toInt()
-                        val heading = maxOf(dp(32f).toInt(), measured("today.", if (compact) 22 else if (large) 38 else 30, contentWidth, 0f, true))
+                        val contentWidth = dp((width - if (compact) 32 else 48).toFloat()).toInt()
+                        val heading = maxOf(dp(if (compact) 24f else 32f).toInt(), measured("today.", if (compact) 22 else if (large) 38 else 30, contentWidth, 0f, true))
                         val footerHeight = if (compact && !keepWarning) 0 else
                             measured(footer, if (compact) 12 else 17, contentWidth, 0f, true) +
                                 dp(if (compact) 12f else 27f).toInt()
-                        val total = dp(48f).toInt() + heading + footerHeight +
+                        val total = dp(if (compact) 32f else 48f).toInt() + heading + footerHeight +
                             dp(if (compact) 8f else 28f).toInt() +
-                            measured(body, size, contentWidth, 8f)
+                            measured(body, size, contentWidth, if (compact) 2f else 8f)
                         total <= dp(height.toFloat()).toInt()
+                    }
+                    if (fit.compact) {
+                        views = RemoteViews(context.packageName, R.layout.today_widget_compact)
+                        WidgetAppearance.apply(context, views)
                     }
                     views.setTextViewTextSize(R.id.widget_body, TypedValue.COMPLEX_UNIT_SP, fit.sizeSp.toFloat())
                     views.setInt(R.id.widget_body, "setMaxLines", Int.MAX_VALUE)
