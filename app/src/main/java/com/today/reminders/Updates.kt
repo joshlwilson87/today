@@ -186,23 +186,87 @@ class UpdateResult : BroadcastReceiver() {
     }
 }
 class UpdateActivity : Activity() {
+    private var working = false
     override fun onCreate(state: android.os.Bundle?) {
         super.onCreate(state)
-        val label = android.widget.TextView(this).apply { text = "Checking for an approved update…"; setPadding(32,48,32,24) }
+        val installed = Updates.installedVersion(this)
+        val version = android.widget.TextView(this).apply { text = "Installed build: $installed" }
+        val label = android.widget.TextView(this).apply { text = "Choose an update channel." }
+        val channel = android.widget.Switch(this).apply {
+            text = "Experimental updates"
+            isChecked = Updates.experimental(this@UpdateActivity)
+        }
+        val description = android.widget.TextView(this).apply {
+            text = "Stable updates are approved for everyday use. Experimental updates include newer features that may still need device testing."
+        }
+        val check = android.widget.Button(this).apply { text = "Check for updates" }
         val button = android.widget.Button(this).apply { text = "Install update"; isEnabled = false }
-        setContentView(android.widget.LinearLayout(this).apply { orientation = 1; addView(label); addView(button) })
-        Thread {
-            val result = runCatching { Updates.available(this) }
-            runOnUiThread { label.text = result.fold({ if(it) "An approved update is ready." else "Today is up to date." }, { "No update could be checked right now." }); button.isEnabled = result.getOrDefault(false) }
-        }.start()
+        val content = android.widget.LinearLayout(this).apply {
+            orientation = 1
+            val p = (20 * resources.displayMetrics.density).toInt()
+            setPadding(p,p,p,p)
+            addView(version); addView(channel); addView(description); addView(label); addView(check); addView(button)
+        }
+        setContentView(android.widget.ScrollView(this).apply { addView(content) })
+        fun busy(value: Boolean) {
+            working = value
+            check.isEnabled = !value
+            channel.isEnabled = !value
+            if (value) button.isEnabled = false
+        }
+        fun refresh() {
+            if (working) return
+            busy(true)
+            val selected = if (Updates.experimental(this)) "Experimental" else "Stable"
+            label.text = "Checking $selected channel…"
+            Thread {
+                val result = runCatching { Updates.availableVersion(this) }
+                runOnUiThread {
+                    if (isDestroyed || isFinishing) return@runOnUiThread
+                    busy(false)
+                    label.text = result.fold({ remote ->
+                        when {
+                            remote > installed -> "Update available: build $remote ($selected)."
+                            remote == installed -> "Verified up to date: build $installed ($selected)."
+                            else -> "Installed build $installed is newer than $selected build $remote. No downgrade offered."
+                        }
+                    }, { "Could not verify the latest build. Check your internet connection and try again." })
+                    button.isEnabled = result.getOrNull()?.let { it > installed } == true
+                }
+            }.start()
+        }
+        channel.setOnCheckedChangeListener { _, enabled ->
+            if (enabled) {
+                AlertDialog.Builder(this).setTitle("Enable experimental updates?")
+                    .setMessage("Receive verified development builds before they are approved for everyday use. You can return to Stable at any time; downgrades are not offered.")
+                    .setPositiveButton("Enable") { _, _ -> Updates.setExperimental(this, true); refresh() }
+                    .setNegativeButton("Cancel") { _, _ -> channel.isChecked = false }
+                    .setOnCancelListener { channel.isChecked = false }.show()
+            } else {
+                Updates.setExperimental(this, false)
+                refresh()
+            }
+        }
+        check.setOnClickListener { refresh() }
         button.setOnClickListener {
+            if (working) return@setOnClickListener
             if (!packageManager.canRequestPackageInstalls()) {
                 startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:" + packageName)))
                 label.text = "Allow Today to install updates, then return and tap Install update."
             } else {
-                button.isEnabled = false; label.text = "Downloading and verifying update…"
-                Thread { val result = runCatching { Updates.install(this) }; runOnUiThread { label.text = if(result.isSuccess) "Confirm installation when prompted." else "Update could not be installed. Check whether an installation is already pending, then try again."; button.isEnabled = result.isFailure } }.start()
+                busy(true)
+                label.text = "Downloading and verifying update…"
+                Thread {
+                    val result = runCatching { Updates.install(this) }
+                    runOnUiThread {
+                        if (isDestroyed || isFinishing) return@runOnUiThread
+                        busy(false)
+                        label.text = if(result.isSuccess) "Confirm installation when prompted." else "Update could not be installed. Check whether an installation is already pending, then try again."
+                        button.isEnabled = result.isFailure
+                    }
+                }.start()
             }
         }
+        refresh()
     }
 }
