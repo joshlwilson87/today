@@ -130,6 +130,7 @@ fun SharedDashboard() {
                 TextButton(onClick = { SharedSyncWorker.request(context) }) { Text("Refresh") }
                 TextButton(onClick = { settings = true }) { Text("Connection settings") }
             }
+            TextButton(onClick = { context.startActivity(android.content.Intent(context, UpdateActivity::class.java)) }) { Text("Check for updates") }
             if (board != null) {
                 if (reminders.isEmpty()) Text("No reminders for today.")
                 reminders.forEach { reminder ->
