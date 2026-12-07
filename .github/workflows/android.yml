@@ -196,4 +196,5 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           sha256sum today-candidate.apk | tee today-candidate.apk.sha256
-          gh release create "cozyla-experimental-${GITHUB_RUN_NUMBER}" today-candidate.apk today-candidate.apk.sha256             --prerelease --latest=false --title "Today Cozyla experimental ${GITHUB_RUN_NUMBER}"             --notes "Experimental signed Cozyla build. Install manually. Firebase pairing rules must be deployed separately."             --target "$GITHUB_SHA"
+          printf '{"versionCode":%s,"sha256":"%s"}\n' "$((100 + GITHUB_RUN_NUMBER))" "$(sha256sum today-candidate.apk | cut -d ' ' -f1)" > update.json
+          gh release create "cozyla-experimental-${GITHUB_RUN_NUMBER}" today-candidate.apk today-candidate.apk.sha256 update.json             --prerelease --latest=false --title "Today Cozyla experimental ${GITHUB_RUN_NUMBER}"             --notes "Experimental signed Cozyla build. Install manually. Firebase pairing rules must be deployed separately."             --target "$GITHUB_SHA"
