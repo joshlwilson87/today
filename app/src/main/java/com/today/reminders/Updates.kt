@@ -11,7 +11,37 @@ import java.net.HttpURLConnection
 import java.security.MessageDigest
 
 object Updates {
-    private const val ROOT = "https://github.com/joshlwilson87/today/releases/latest/download/"
+    private const val ROOT = "https://github.com/joshlwilson87/today/releases/"
+    private const val RELEASES = "https://api.github.com/repos/joshlwilson87/today/releases?per_page=30"
+    private data class Source(val root: String, val apk: String)
+    fun experimental(context: Context) = context.getSharedPreferences("today_updates", 0).getBoolean("experimental", false)
+    fun setExperimental(context: Context, enabled: Boolean) {
+        context.getSharedPreferences("today_updates", 0).edit().putBoolean("experimental", enabled).apply()
+    }
+    private fun source(context: Context): Source {
+        if (!experimental(context)) return Source(ROOT + "latest/download/", "today.apk")
+        val releases = org.json.JSONArray(String(read(RELEASES, 2*1024*1024), Charsets.UTF_8))
+        var best = -1L
+        var tag: String? = null
+        for (i in 0 until releases.length()) {
+            val release = releases.getJSONObject(i)
+            val name = release.optString("tag_name")
+            val number = Regex("cozyla-experimental-([0-9]+)").matchEntire(name)?.groupValues?.get(1)?.toLongOrNull() ?: continue
+            if (!release.optBoolean("prerelease") || release.optBoolean("draft")) continue
+            val assets = release.optJSONArray("assets") ?: continue
+            val names = (0 until assets.length()).map { assets.getJSONObject(it).optString("name") }
+            if ("update.json" in names && "today-candidate.apk" in names && number > best) {
+                best = number
+                tag = name
+            }
+        }
+        return Source(ROOT + "download/" + requireNotNull(tag) + "/", "today-candidate.apk")
+    }
+    fun installedVersion(context: Context) = currentVersion(context)
+    fun availableVersion(context: Context): Long {
+        val source = source(context)
+        return JSONObject(String(read(source.root + "update.json", 4096), Charsets.UTF_8)).getLong("versionCode")
+    }
     private const val CHANNEL = "today_updates"
     fun schedule(context: Context) {
         val scheduler = context.getSystemService(JobScheduler::class.java)
@@ -20,10 +50,10 @@ object Updates {
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(12*60*60*1000L)
                 .setPersisted(true).build())
     }
-    private fun read(name: String, limit: Int): ByteArray {
+    private fun read(address: String, limit: Int): ByteArray {
         var failure: java.io.IOException? = null
         for (attempt in 0..2) {
-            try { return readOnce(name, limit) }
+            try { return readOnce(address, limit) }
             catch (e: java.io.IOException) {
                 if (e is javax.net.ssl.SSLException || Thread.currentThread().isInterrupted) throw e
                 failure = e
@@ -32,14 +62,15 @@ object Updates {
         }
         throw failure ?: java.io.IOException("Update download failed")
     }
-    private fun readOnce(name: String, limit: Int): ByteArray {
-        require(name == "update.json" || name == "today.apk")
-        var url = URL(ROOT + name)
+    private fun readOnce(address: String, limit: Int): ByteArray {
+        var url = URL(address)
         var connection: HttpURLConnection? = null
         for (hop in 0 until 6) {
-            require(url.protocol == "https" && (url.host == "github.com" || url.host == "release-assets.githubusercontent.com" || url.host == "objects.githubusercontent.com")) { "Unexpected update host" }
+            require(url.protocol == "https" && (url.host == "api.github.com" || url.host == "github.com" || url.host == "release-assets.githubusercontent.com" || url.host == "objects.githubusercontent.com")) { "Unexpected update host" }
             val next = url.openConnection() as HttpURLConnection
             next.instanceFollowRedirects = false
+            next.setRequestProperty("User-Agent", "Today-Android-Updater")
+            if (url.host == "api.github.com") next.setRequestProperty("Accept", "application/vnd.github+json")
             next.connectTimeout = 15000; next.readTimeout = 30000
             val status = try { next.responseCode } catch (e: Exception) { next.disconnect(); throw e }
             if (status in listOf(301, 302, 303, 307, 308)) {
@@ -73,8 +104,7 @@ object Updates {
         return current
     }
     fun available(context: Context): Boolean {
-        val manifest = JSONObject(String(read("update.json", 4096), Charsets.UTF_8))
-        return manifest.getLong("versionCode") > currentVersion(context)
+        return availableVersion(context) > currentVersion(context)
     }
     fun notifyAvailable(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -88,9 +118,10 @@ object Updates {
     }
     fun install(context: Context) {
         require(context.packageManager.canRequestPackageInstalls())
-        val manifest = JSONObject(String(read("update.json", 4096), Charsets.UTF_8))
+        val source = source(context)
+        val manifest = JSONObject(String(read(source.root + "update.json", 4096), Charsets.UTF_8))
         require(manifest.getLong("versionCode") > currentVersion(context))
-        val apk = read("today.apk", 64*1024*1024)
+        val apk = read(source.root + source.apk, 64*1024*1024)
         val digest = MessageDigest.getInstance("SHA-256").digest(apk).joinToString("") { "%02x".format(it.toInt() and 255) }
         require(digest.equals(manifest.getString("sha256"), true))
         // Verify package identity, version and signing certificate before opening an install session.
