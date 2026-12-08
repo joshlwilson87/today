@@ -41,7 +41,8 @@ class TodayWidget : AppWidgetProvider() {
             val snapshot = if (dashboard) cache.read() else null
             val board = if (dashboard) snapshot?.let { runCatching { store.decodeSharedBoard(it.payload) }.getOrNull() }
                 else store.load() to store.calendars()
-            val reminders = board?.let { (items, calendars) -> items.filter { it.visible(day, calendars) }.map { "• " + it.title } }.orEmpty()
+            val remoteDone = if (dashboard) SharedCompletion.read(snapshot?.payload, day) else emptySet()
+            val reminders = board?.let { (items, calendars) -> items.filter { it.visible(day, calendars) && it.id !in remoteDone }.map { "• " + it.title } }.orEmpty()
             val lines = if (board == null) listOf("Waiting for shared reminders…") else reminders.ifEmpty { listOf("Nothing to remember today.") }
             val verse = if (!dashboard || board != null) store.verse(day, reminders.isEmpty()) else null
             val footer = when {

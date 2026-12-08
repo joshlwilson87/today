@@ -28,6 +28,7 @@ object Board {
 class RefreshReceiver:BroadcastReceiver(){
  override fun onReceive(context:Context,intent:Intent){
   Board.refresh(context)
+  if (SharedSetup(context).role() == "owner") SharedSyncWorker.request(context)
   if(intent.action==Intent.ACTION_BOOT_COMPLETED || intent.action==Intent.ACTION_MY_PACKAGE_REPLACED){
    runCatching { Updates.schedule(context) }.onFailure { android.util.Log.e("TodayBoard","Update scheduling failed",it) }
    runCatching {

@@ -110,7 +110,8 @@ fun SharedDashboard() {
         }
     }
     val board = remember(snapshot) { snapshot?.let { runCatching { store.decodeSharedBoard(it.payload) }.getOrNull() } }
-    val reminders = board?.let { (items, calendars) -> items.filter { it.visible(day, calendars) } }.orEmpty()
+    val remoteDone = SharedCompletion.read(snapshot?.payload, day)
+    val reminders = board?.let { (items, calendars) -> items.filter { it.visible(day, calendars) && it.id !in remoteDone } }.orEmpty()
     val stale = snapshot?.let { now - it.receivedAt > 3_600_000L || status != null || !online } == true
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),

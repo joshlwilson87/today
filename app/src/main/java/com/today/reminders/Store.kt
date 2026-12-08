@@ -23,7 +23,11 @@ class Store(context: Context) {
  // Shared boards deliberately exclude device settings and scripture.
  fun exportSharedBoard(): String {
   val backup = JSONObject(exportBackup())
-  return JSONObject().put("version", 1).put("reminders", backup.getJSONArray("reminders")).put("calendars", backup.getJSONArray("calendars")).toString()
+  val day = LocalDate.now()
+  val state = ChecklistState(appContext)
+  val visibleIds = load().filter { it.visible(day, calendars()) }.map { it.id }.toSet()
+  val done = (state.completed(day) + state.pending(day)).intersect(visibleIds)
+  return JSONObject().put("version", 1).put("reminders", backup.getJSONArray("reminders")).put("calendars", backup.getJSONArray("calendars")).put("completion", SharedCompletion.encode(day, done)).toString()
  }
  fun decodeSharedBoard(raw: String): Pair<List<Reminder>, Map<String, SchoolCalendar>> {
   require(raw.toByteArray(Charsets.UTF_8).size <= SHARED_PAYLOAD_LIMIT)
