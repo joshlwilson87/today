@@ -1,0 +1,7 @@
+# Shared completion rollout
+
+Phase 1: owner-to-dashboard, retaining the existing owner-only board write permissions. Publish a date and a set of completed reminder IDs in the existing version-1 JSON payload. Both pending (struck-through) and committed local completion states count as completed remotely. Older clients ignore the optional field. On the dashboard filter only matching reminder IDs for the current local date; invalid or missing metadata must not hide reminders. Preserve stale/offline warnings, household/session validation, and the existing revision ordering. Publish on local toggle, restore, and date rollover; schedule through existing worker. Avoid adding permissions or changing Firebase rules.
+
+Phase 2: optional dashboard-to-owner actions. Requires explicit approval of write capability and separate narrowly scoped request documents, validated membership, idempotent processing, acknowledgement, conflict handling, offline retry and revocation tests. Do not allow dashboard clients to overwrite reminder definitions or the owner board. Do not deploy rules during initial phase.
+
+Acceptance: owner tick and undo propagate, recurring reminders return next day, switching household discards prior completion state, old clients remain functional, no cross-household access, offline state is identified, and reconnect restores latest revision. Validate physical devices before rollout.
