@@ -43,6 +43,7 @@ fun WidgetAppearanceDialog(close: () -> Unit) {
     val prefs = remember { context.getSharedPreferences("today_appearance",0) }
     var theme by remember { mutableStateOf(prefs.getString("theme","Linen") ?: "Linen") }
     var opacity by remember { mutableStateOf(prefs.getInt("opacity",90).toFloat()) }
+    var interactive by remember { mutableStateOf(prefs.getBoolean("interactive", true)) }
     var lightText by remember { mutableStateOf(prefs.getBoolean("lightText",true)) }
     AlertDialog(onDismissRequest=close, title={Text("Lock screen appearance")}, text={
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -62,10 +63,11 @@ fun WidgetAppearanceDialog(close: () -> Unit) {
                     Text("Light text")
                 }
             }
+            if (!SharedBoardCache(context).isDashboard()) Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) { Switch(checked=interactive,onCheckedChange={interactive=it}); Spacer(Modifier.width(8.dp)); Text("Interactive reminders") }
             Text("Choose a contrast that stays readable over your wallpaper.",style=MaterialTheme.typography.bodySmall)
         }
     },confirmButton={TextButton(onClick={
-        prefs.edit().putString("theme",theme).putInt("opacity",opacity.toInt()).putBoolean("lightText",lightText).apply()
+        prefs.edit().putString("theme",theme).putInt("opacity",opacity.toInt()).putBoolean("lightText",lightText).putBoolean("interactive",interactive).apply()
         TodayWidget.refresh(context)
         close()
     }){Text("Apply")}},dismissButton={TextButton(onClick=close){Text("Cancel")}})

@@ -20,8 +20,17 @@ class TodayWidget : AppWidgetProvider() {
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: android.os.Bundle) {
         refresh(context)
     }
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action?.startsWith("com.today.reminders.prototype.") == true) {
+            ChecklistWidget().onReceive(context, intent)
+        } else super.onReceive(context, intent)
+    }
     companion object {
         fun refresh(context: Context) {
+            if (!SharedBoardCache(context).isDashboard() && ChecklistWidget.enabled(context)) {
+                ChecklistWidget.refresh(context)
+                return
+            }
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(ComponentName(context, TodayWidget::class.java))
             if (ids.isEmpty()) return
