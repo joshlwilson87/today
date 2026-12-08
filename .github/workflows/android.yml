@@ -215,4 +215,5 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           sha256sum today-candidate.apk > today-candidate.apk.sha256
-          gh release create "checklist-trial-${GITHUB_RUN_NUMBER}" today-candidate.apk today-candidate.apk.sha256 --prerelease --latest=false --title "Today checklist trial ${GITHUB_RUN_NUMBER}" --notes "Personal device trial only. Not discoverable by Stable or Experimental updaters. Local checklist does not publish completions." --target "$GITHUB_SHA"
+          printf '{"versionCode":%s,"sha256":"%s"}\n' "$((100 + GITHUB_RUN_NUMBER))" "$(sha256sum today-candidate.apk | cut -d ' ' -f1)" > update.json
+          gh release create "checklist-trial-${GITHUB_RUN_NUMBER}" today-candidate.apk today-candidate.apk.sha256 update.json --prerelease --latest=false --title "Today checklist trial ${GITHUB_RUN_NUMBER}" --notes "Personal device trial only. Not discoverable by Stable or Experimental updaters. Local checklist does not publish completions." --target "$GITHUB_SHA"
