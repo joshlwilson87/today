@@ -1,0 +1,6 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="@drawable/shared_widget_panel" android:padding="12dp">
+<TextView android:id="@+id/checklist_heading" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="today." android:textSize="24sp" android:fontFamily="serif" android:textColor="#526C5B"/>
+<LinearLayout android:id="@+id/checklist_rows" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="vertical"/>
+<TextView android:id="@+id/checklist_status" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#344237" android:textSize="12sp"/>
+<TextView android:id="@+id/checklist_undo" android:layout_width="match_parent" android:layout_height="32dp" android:gravity="center_vertical" android:text="Restore today's reminders" android:textColor="#526C5B" android:textSize="14sp"/>
+</LinearLayout>
