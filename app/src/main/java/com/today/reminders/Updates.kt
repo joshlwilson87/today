@@ -26,7 +26,7 @@ object Updates {
         for (i in 0 until releases.length()) {
             val release = releases.getJSONObject(i)
             val name = release.optString("tag_name")
-            val number = Regex("cozyla-experimental-([0-9]+)").matchEntire(name)?.groupValues?.get(1)?.toLongOrNull() ?: continue
+            val number = Regex("checklist-trial-([0-9]+)").matchEntire(name)?.groupValues?.get(1)?.toLongOrNull() ?: continue
             if (!release.optBoolean("prerelease") || release.optBoolean("draft")) continue
             val assets = release.optJSONArray("assets") ?: continue
             val names = (0 until assets.length()).map { assets.getJSONObject(it).optString("name") }
@@ -193,11 +193,11 @@ class UpdateActivity : Activity() {
         val version = android.widget.TextView(this).apply { text = "Installed build: $installed" }
         val label = android.widget.TextView(this).apply { text = "Choose an update channel." }
         val channel = android.widget.Switch(this).apply {
-            text = "Experimental updates"
+            text = "Personal trial updates"
             isChecked = Updates.experimental(this@UpdateActivity)
         }
         val description = android.widget.TextView(this).apply {
-            text = "Stable updates are approved for everyday use. Experimental updates include newer features that may still need device testing."
+            text = "Stable updates are approved for everyday use. Personal trial updates are isolated checklist prototypes and are not distributed to the family update channel."
         }
         val check = android.widget.Button(this).apply { text = "Check for updates" }
         val button = android.widget.Button(this).apply { text = "Install update"; isEnabled = false }
@@ -217,7 +217,7 @@ class UpdateActivity : Activity() {
         fun refresh() {
             if (working) return
             busy(true)
-            val selected = if (Updates.experimental(this)) "Experimental" else "Stable"
+            val selected = if (Updates.experimental(this)) "Personal trial" else "Stable"
             label.text = "Checking $selected channel…"
             Thread {
                 val result = runCatching { Updates.availableVersion(this) }
@@ -237,8 +237,8 @@ class UpdateActivity : Activity() {
         }
         channel.setOnCheckedChangeListener { _, enabled ->
             if (enabled) {
-                AlertDialog.Builder(this).setTitle("Enable experimental updates?")
-                    .setMessage("Receive verified development builds before they are approved for everyday use. You can return to Stable at any time; downgrades are not offered.")
+                AlertDialog.Builder(this).setTitle("Enable personal trial updates?")
+                    .setMessage("Receive isolated checklist prototype builds for your own device. You can return to Stable at any time; downgrades are not offered.")
                     .setPositiveButton("Enable") { _, _ -> Updates.setExperimental(this, true); refresh() }
                     .setNegativeButton("Cancel") { _, _ -> channel.isChecked = false }
                     .setOnCancelListener { channel.isChecked = false }.show()
