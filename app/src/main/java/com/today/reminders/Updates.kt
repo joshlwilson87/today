@@ -11,7 +11,37 @@ import java.net.HttpURLConnection
 import java.security.MessageDigest
 
 object Updates {
-    private const val ROOT = "https://github.com/joshlwilson87/today/releases/latest/download/"
+    private const val ROOT = "https://github.com/joshlwilson87/today/releases/"
+    private const val RELEASES = "https://api.github.com/repos/joshlwilson87/today/releases?per_page=30"
+    private data class Source(val root: String, val apk: String)
+    fun experimental(context: Context) = context.getSharedPreferences("today_updates", 0).getBoolean("experimental", false)
+    fun setExperimental(context: Context, enabled: Boolean) {
+        context.getSharedPreferences("today_updates", 0).edit().putBoolean("experimental", enabled).apply()
+    }
+    private fun source(context: Context): Source {
+        if (!experimental(context)) return Source(ROOT + "latest/download/", "today.apk")
+        val releases = org.json.JSONArray(String(read(RELEASES, 2*1024*1024), Charsets.UTF_8))
+        var best = -1L
+        var tag: String? = null
+        for (i in 0 until releases.length()) {
+            val release = releases.getJSONObject(i)
+            val name = release.optString("tag_name")
+            val number = Regex("cozyla-experimental-([0-9]+)").matchEntire(name)?.groupValues?.get(1)?.toLongOrNull() ?: continue
+            if (!release.optBoolean("prerelease") || release.optBoolean("draft")) continue
+            val assets = release.optJSONArray("assets") ?: continue
+            val names = (0 until assets.length()).map { assets.getJSONObject(it).optString("name") }
+            if ("update.json" in names && "today-candidate.apk" in names && number > best) {
+                best = number
+                tag = name
+            }
+        }
+        return Source(ROOT + "download/" + requireNotNull(tag) + "/", "today-candidate.apk")
+    }
+    fun installedVersion(context: Context) = currentVersion(context)
+    fun availableVersion(context: Context): Long {
+        val source = source(context)
+        return JSONObject(String(read(source.root + "update.json", 4096), Charsets.UTF_8)).getLong("versionCode")
+    }
     private const val CHANNEL = "today_updates"
     fun schedule(context: Context) {
         val scheduler = context.getSystemService(JobScheduler::class.java)
@@ -20,10 +50,10 @@ object Updates {
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(12*60*60*1000L)
                 .setPersisted(true).build())
     }
-    private fun read(name: String, limit: Int): ByteArray {
+    private fun read(address: String, limit: Int): ByteArray {
         var failure: java.io.IOException? = null
         for (attempt in 0..2) {
-            try { return readOnce(name, limit) }
+            try { return readOnce(address, limit) }
             catch (e: java.io.IOException) {
                 if (e is javax.net.ssl.SSLException || Thread.currentThread().isInterrupted) throw e
                 failure = e
@@ -32,14 +62,15 @@ object Updates {
         }
         throw failure ?: java.io.IOException("Update download failed")
     }
-    private fun readOnce(name: String, limit: Int): ByteArray {
-        require(name == "update.json" || name == "today.apk")
-        var url = URL(ROOT + name)
+    private fun readOnce(address: String, limit: Int): ByteArray {
+        var url = URL(address)
         var connection: HttpURLConnection? = null
         for (hop in 0 until 6) {
-            require(url.protocol == "https" && (url.host == "github.com" || url.host == "release-assets.githubusercontent.com" || url.host == "objects.githubusercontent.com")) { "Unexpected update host" }
+            require(url.protocol == "https" && (url.host == "api.github.com" || url.host == "github.com" || url.host == "release-assets.githubusercontent.com" || url.host == "objects.githubusercontent.com")) { "Unexpected update host" }
             val next = url.openConnection() as HttpURLConnection
             next.instanceFollowRedirects = false
+            next.setRequestProperty("User-Agent", "Today-Android-Updater")
+            if (url.host == "api.github.com") next.setRequestProperty("Accept", "application/vnd.github+json")
             next.connectTimeout = 15000; next.readTimeout = 30000
             val status = try { next.responseCode } catch (e: Exception) { next.disconnect(); throw e }
             if (status in listOf(301, 302, 303, 307, 308)) {
@@ -73,8 +104,7 @@ object Updates {
         return current
     }
     fun available(context: Context): Boolean {
-        val manifest = JSONObject(String(read("update.json", 4096), Charsets.UTF_8))
-        return manifest.getLong("versionCode") > currentVersion(context)
+        return availableVersion(context) > currentVersion(context)
     }
     fun notifyAvailable(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -88,9 +118,10 @@ object Updates {
     }
     fun install(context: Context) {
         require(context.packageManager.canRequestPackageInstalls())
-        val manifest = JSONObject(String(read("update.json", 4096), Charsets.UTF_8))
+        val source = source(context)
+        val manifest = JSONObject(String(read(source.root + "update.json", 4096), Charsets.UTF_8))
         require(manifest.getLong("versionCode") > currentVersion(context))
-        val apk = read("today.apk", 64*1024*1024)
+        val apk = read(source.root + source.apk, 64*1024*1024)
         val digest = MessageDigest.getInstance("SHA-256").digest(apk).joinToString("") { "%02x".format(it.toInt() and 255) }
         require(digest.equals(manifest.getString("sha256"), true))
         // Verify package identity, version and signing certificate before opening an install session.
@@ -155,23 +186,87 @@ class UpdateResult : BroadcastReceiver() {
     }
 }
 class UpdateActivity : Activity() {
+    private var working = false
     override fun onCreate(state: android.os.Bundle?) {
         super.onCreate(state)
-        val label = android.widget.TextView(this).apply { text = "Checking for an approved update…"; setPadding(32,48,32,24) }
+        val installed = Updates.installedVersion(this)
+        val version = android.widget.TextView(this).apply { text = "Installed build: $installed" }
+        val label = android.widget.TextView(this).apply { text = "Choose an update channel." }
+        val channel = android.widget.Switch(this).apply {
+            text = "Experimental updates"
+            isChecked = Updates.experimental(this@UpdateActivity)
+        }
+        val description = android.widget.TextView(this).apply {
+            text = "Stable updates are approved for everyday use. Experimental updates include newer features that may still need device testing."
+        }
+        val check = android.widget.Button(this).apply { text = "Check for updates" }
         val button = android.widget.Button(this).apply { text = "Install update"; isEnabled = false }
-        setContentView(android.widget.LinearLayout(this).apply { orientation = 1; addView(label); addView(button) })
-        Thread {
-            val result = runCatching { Updates.available(this) }
-            runOnUiThread { label.text = result.fold({ if(it) "An approved update is ready." else "Today is up to date." }, { "No update could be checked right now." }); button.isEnabled = result.getOrDefault(false) }
-        }.start()
+        val content = android.widget.LinearLayout(this).apply {
+            orientation = 1
+            val p = (20 * resources.displayMetrics.density).toInt()
+            setPadding(p,p,p,p)
+            addView(version); addView(channel); addView(description); addView(label); addView(check); addView(button)
+        }
+        setContentView(android.widget.ScrollView(this).apply { addView(content) })
+        fun busy(value: Boolean) {
+            working = value
+            check.isEnabled = !value
+            channel.isEnabled = !value
+            if (value) button.isEnabled = false
+        }
+        fun refresh() {
+            if (working) return
+            busy(true)
+            val selected = if (Updates.experimental(this)) "Experimental" else "Stable"
+            label.text = "Checking $selected channel…"
+            Thread {
+                val result = runCatching { Updates.availableVersion(this) }
+                runOnUiThread {
+                    if (isDestroyed || isFinishing) return@runOnUiThread
+                    busy(false)
+                    label.text = result.fold({ remote ->
+                        when {
+                            remote > installed -> "Update available: build $remote ($selected)."
+                            remote == installed -> "Verified up to date: build $installed ($selected)."
+                            else -> "Installed build $installed is newer than $selected build $remote. No downgrade offered."
+                        }
+                    }, { "Could not verify the latest build. Check your internet connection and try again." })
+                    button.isEnabled = result.getOrNull()?.let { it > installed } == true
+                }
+            }.start()
+        }
+        channel.setOnCheckedChangeListener { _, enabled ->
+            if (enabled) {
+                AlertDialog.Builder(this).setTitle("Enable experimental updates?")
+                    .setMessage("Receive verified development builds before they are approved for everyday use. You can return to Stable at any time; downgrades are not offered.")
+                    .setPositiveButton("Enable") { _, _ -> Updates.setExperimental(this, true); refresh() }
+                    .setNegativeButton("Cancel") { _, _ -> channel.isChecked = false }
+                    .setOnCancelListener { channel.isChecked = false }.show()
+            } else {
+                Updates.setExperimental(this, false)
+                refresh()
+            }
+        }
+        check.setOnClickListener { refresh() }
         button.setOnClickListener {
+            if (working) return@setOnClickListener
             if (!packageManager.canRequestPackageInstalls()) {
                 startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:" + packageName)))
                 label.text = "Allow Today to install updates, then return and tap Install update."
             } else {
-                button.isEnabled = false; label.text = "Downloading and verifying update…"
-                Thread { val result = runCatching { Updates.install(this) }; runOnUiThread { label.text = if(result.isSuccess) "Confirm installation when prompted." else "Update could not be installed. Check whether an installation is already pending, then try again."; button.isEnabled = result.isFailure } }.start()
+                busy(true)
+                label.text = "Downloading and verifying update…"
+                Thread {
+                    val result = runCatching { Updates.install(this) }
+                    runOnUiThread {
+                        if (isDestroyed || isFinishing) return@runOnUiThread
+                        busy(false)
+                        label.text = if(result.isSuccess) "Confirm installation when prompted." else "Update could not be installed. Check whether an installation is already pending, then try again."
+                        button.isEnabled = result.isFailure
+                    }
+                }.start()
             }
         }
+        refresh()
     }
 }

@@ -1,0 +1,54 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function owner(h) {
+      return signedIn() && get(/databases/$(database)/documents/households/$(h)).data.ownerUid == request.auth.uid;
+    }
+    function viewer(h) {
+      return signedIn() && exists(/databases/$(database)/documents/households/$(h)/viewers/$(request.auth.uid));
+    }
+    match /pairingRequests/{id} {
+      function pending() {
+        return resource.data.keys().hasOnly(['viewerUid','createdAt'])
+          && resource.data.createdAt + duration.value(10, 'm') > request.time;
+      }
+      allow create: if signedIn() && id.matches('[a-f0-9]{32}')
+        && request.resource.data.keys().hasOnly(['viewerUid','createdAt'])
+        && request.resource.data.viewerUid == request.auth.uid
+        && request.resource.data.createdAt == request.time;
+      allow get: if signedIn() && (resource.data.viewerUid == request.auth.uid || pending());
+      allow list: if false;
+      allow delete: if signedIn() && resource.data.viewerUid == request.auth.uid;
+      allow update: if signedIn() && pending()
+        && request.resource.data.keys().hasOnly(['viewerUid','createdAt','household'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['household'])
+        && request.resource.data.household is string
+        && owner(request.resource.data.household)
+        && getAfter(/databases/$(database)/documents/households/$(request.resource.data.household)/viewers/$(resource.data.viewerUid)).data.approved == true;
+    }
+    match /households/{h} {
+      allow create: if signedIn() && request.resource.data.keys().hasOnly(['ownerUid']) && request.resource.data.ownerUid == request.auth.uid;
+      allow get: if owner(h) || viewer(h);
+      allow update: if owner(h) && request.resource.data == resource.data;
+      allow list, delete: if false;
+      match /viewers/{uid} {
+        allow get: if owner(h) || (signedIn() && request.auth.uid == uid);
+        allow list, delete: if owner(h);
+        allow create, update: if owner(h) && request.resource.data.keys().hasOnly(['approved']) && request.resource.data.approved == true;
+      }
+      match /boards/{board} {
+        function valid() {
+          return board == 'current' && request.resource.data.keys().hasOnly(['revision','payload','updatedAt'])
+            && request.resource.data.revision is int && request.resource.data.revision >= 0
+            && request.resource.data.payload is string && request.resource.data.payload.toUtf8().size() <= 125000
+            && request.resource.data.updatedAt == request.time;
+        }
+        allow get: if board == 'current' && (owner(h) || viewer(h));
+        allow create: if owner(h) && valid() && request.resource.data.revision == 0;
+        allow update: if owner(h) && valid() && request.resource.data.revision == resource.data.revision + 1;
+        allow list, delete: if false;
+      }
+    }
+  }
+}

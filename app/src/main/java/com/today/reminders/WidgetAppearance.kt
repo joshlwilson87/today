@@ -25,12 +25,9 @@ object WidgetAppearance {
         val ink = Color.parseColor(if(lightText) "#F8F7EF" else "#344237")
         val accent = Color.parseColor(if(lightText) "#DCE9D6" else "#526C5B")
         val alpha = if(theme == "Transparent") 0 else opacity * 255 / 100
-        val panel = android.graphics.Bitmap.createBitmap(96,96,android.graphics.Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(panel)
-        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-        paint.color = Color.argb(alpha, Color.red(background), Color.green(background), Color.blue(background))
-        canvas.drawRoundRect(0f,0f,96f,96f,8f,8f,paint)
-        views.setImageViewBitmap(R.id.widget_panel_image, panel)
+        views.setImageViewResource(R.id.widget_panel_image, R.drawable.shared_widget_panel)
+        views.setInt(R.id.widget_panel_image, "setColorFilter", background)
+        views.setInt(R.id.widget_panel_image, "setImageAlpha", alpha)
         views.setInt(R.id.widget_root, "setBackgroundColor", Color.TRANSPARENT)
         views.setInt(R.id.widget_sunrise, "setColorFilter", accent)
         views.setTextColor(R.id.widget_heading, accent)
@@ -46,6 +43,7 @@ fun WidgetAppearanceDialog(close: () -> Unit) {
     val prefs = remember { context.getSharedPreferences("today_appearance",0) }
     var theme by remember { mutableStateOf(prefs.getString("theme","Linen") ?: "Linen") }
     var opacity by remember { mutableStateOf(prefs.getInt("opacity",90).toFloat()) }
+    var interactive by remember { mutableStateOf(prefs.getBoolean("interactive", true)) }
     var lightText by remember { mutableStateOf(prefs.getBoolean("lightText",true)) }
     AlertDialog(onDismissRequest=close, title={Text("Lock screen appearance")}, text={
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -65,10 +63,11 @@ fun WidgetAppearanceDialog(close: () -> Unit) {
                     Text("Light text")
                 }
             }
+            if (!SharedBoardCache(context).isDashboard()) Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) { Switch(checked=interactive,onCheckedChange={interactive=it}); Spacer(Modifier.width(8.dp)); Text("Interactive reminders") }
             Text("Choose a contrast that stays readable over your wallpaper.",style=MaterialTheme.typography.bodySmall)
         }
     },confirmButton={TextButton(onClick={
-        prefs.edit().putString("theme",theme).putInt("opacity",opacity.toInt()).putBoolean("lightText",lightText).apply()
+        prefs.edit().putString("theme",theme).putInt("opacity",opacity.toInt()).putBoolean("lightText",lightText).putBoolean("interactive",interactive).apply()
         TodayWidget.refresh(context)
         close()
     }){Text("Apply")}},dismissButton={TextButton(onClick=close){Text("Cancel")}})

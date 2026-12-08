@@ -19,6 +19,7 @@ import java.time.LocalDate
 class QuickAddActivity:ComponentActivity(){
  override fun onCreate(savedInstanceState:Bundle?){
   super.onCreate(savedInstanceState)
+  if (SharedBoardCache(this).isDashboard()) { finish(); return }
   val store=Store(this)
   setContent{
    MaterialTheme(colorScheme=if(androidx.compose.foundation.isSystemInDarkTheme())darkColorScheme(primary=Color(0xFFB6CDB0)) else lightColorScheme(primary=Color(0xFF526C5B),surface=Color(0xFFFFFDF6))){
@@ -32,7 +33,7 @@ class QuickAddActivity:ComponentActivity(){
     fun dictate(){runCatching{voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))}.onFailure{error="Voice entry unavailable"}}
     LaunchedEffect(Unit){if(intent.getBooleanExtra("voice",false))dictate() else focus.requestFocus()}
     val draft=remember(input,date){if(input.isBlank())null else runCatching{val p=parseReminder(input,today).reminder;date?.let{val d=LocalDate.parse(it);p.copy(start=d,end=p.end?.takeIf{e->e>=d},weekdays=if(p.frequency==Frequency.WEEKLY)p.weekdays else setOf(d.dayOfWeek))}?:p}.getOrElse{Reminder(input.trim(),LocalDate.parse(date?:today.toString()))}}
-    fun save(r:Reminder){runCatching{store.save(store.load()+r)}.onSuccess{runCatching{Board.refresh(this@QuickAddActivity)};finish()}.onFailure{error="Could not save reminder"}}
+    fun save(r:Reminder){if (SharedBoardCache(this).isDashboard()) { finish(); return };runCatching{store.save(store.load()+r)}.onSuccess{runCatching{Board.refresh(this@QuickAddActivity)};finish()}.onFailure{error="Could not save reminder"}}
     if(advanced && draft!=null)Editor(draft,store.calendars(),{advanced=false},{save(it)})
     else AlertDialog(onDismissRequest={finish()},title={Text("Remember…")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
      OutlinedTextField(input,{input=it},modifier=Modifier.fillMaxWidth().focusRequester(focus),placeholder={Text("What do you need to remember?")})
