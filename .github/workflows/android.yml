@@ -8,7 +8,7 @@ on:
         options: [experimental, approved]
         default: experimental
   push:
-    branches: [main, feature/cozyla-shared-today]
+    branches: [main, feature/cozyla-shared-today, prototype/local-widget-checklist]
 permissions:
   contents: write
 jobs:
@@ -111,7 +111,7 @@ jobs:
           name: build-log
           path: build.log
       - name: Name signed feature candidate
-        if: github.ref == 'refs/heads/feature/cozyla-shared-today'
+        if: github.ref == 'refs/heads/feature/cozyla-shared-today' || github.ref == 'refs/heads/prototype/local-widget-checklist'
         run: mv app/build/outputs/apk/release/app-release-unsigned.apk app/build/outputs/apk/release/today-candidate.apk
       - uses: actions/upload-artifact@v4
         with:
@@ -119,20 +119,20 @@ jobs:
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
       - name: Fetch approved APK for in-place upgrade test
-        if: github.ref == 'refs/heads/feature/cozyla-shared-today'
+        if: github.ref == 'refs/heads/feature/cozyla-shared-today' || github.ref == 'refs/heads/prototype/local-widget-checklist'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download approved-76 --pattern today.apk --output "$RUNNER_TEMP/approved.apk"
           echo "2ecc5c732620bfef0e5f2e8c3cf68a37958bc8d2cf3749b303ce6784fca86d8d  $RUNNER_TEMP/approved.apk" | sha256sum -c -
       - name: Enable KVM access
-        if: github.ref == 'refs/heads/feature/cozyla-shared-today'
+        if: github.ref == 'refs/heads/feature/cozyla-shared-today' || github.ref == 'refs/heads/prototype/local-widget-checklist'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Test clean install and approved upgrade on Android 35
-        if: github.ref == 'refs/heads/feature/cozyla-shared-today'
+        if: github.ref == 'refs/heads/feature/cozyla-shared-today' || github.ref == 'refs/heads/prototype/local-widget-checklist'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -160,7 +160,7 @@ jobs:
           gh release create "approved-${GITHUB_RUN_NUMBER}" today.apk today.apk.sha256 update.json --title "Today approved ${GITHUB_RUN_NUMBER}" --notes "Approved update" --latest --target "$GITHUB_SHA"
 
   firestore-rules:
-    if: github.ref == 'refs/heads/feature/cozyla-shared-today'
+    if: github.ref == 'refs/heads/feature/cozyla-shared-today' || github.ref == 'refs/heads/prototype/local-widget-checklist'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -198,3 +198,21 @@ jobs:
           sha256sum today-candidate.apk | tee today-candidate.apk.sha256
           printf '{"versionCode":%s,"sha256":"%s"}\n' "$((100 + GITHUB_RUN_NUMBER))" "$(sha256sum today-candidate.apk | cut -d ' ' -f1)" > update.json
           gh release create "cozyla-experimental-${GITHUB_RUN_NUMBER}" today-candidate.apk today-candidate.apk.sha256 update.json             --prerelease --latest=false --title "Today Cozyla experimental ${GITHUB_RUN_NUMBER}"             --notes "Experimental signed Cozyla build. Install manually. Firebase pairing rules must be deployed separately."             --target "$GITHUB_SHA"
+
+  checklist-prototype-release:
+    if: github.ref == 'refs/heads/prototype/local-widget-checklist' && github.event_name == 'push'
+    needs: [build, firestore-rules]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: today-experimental
+      - name: Publish isolated checklist trial
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum today-candidate.apk > today-candidate.apk.sha256
+          gh release create "checklist-trial-${GITHUB_RUN_NUMBER}" today-candidate.apk today-candidate.apk.sha256 --prerelease --latest=false --title "Today checklist trial ${GITHUB_RUN_NUMBER}" --notes "Personal device trial only. Not discoverable by Stable or Experimental updaters. Local checklist does not publish completions." --target "$GITHUB_SHA"
