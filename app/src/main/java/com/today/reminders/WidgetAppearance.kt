@@ -67,6 +67,7 @@ fun WidgetAppearanceDialog(close: () -> Unit) {
     },confirmButton={TextButton(onClick={
         prefs.edit().putString("theme",theme).putInt("opacity",opacity.toInt()).putBoolean("lightText",lightText).apply()
         TodayWidget.refresh(context)
+        ChecklistWidget.refresh(context, false)
         close()
     }){Text("Apply")}},dismissButton={TextButton(onClick=close){Text("Cancel")}})
 }
