@@ -26,12 +26,12 @@ class ChecklistWidget : AppWidgetProvider() {
             COMPLETE -> {
                 val id = intent.getStringExtra("id") ?: return
                 val store = Store(context)
-                if (store.load().any { it.id == id && it.visible(day, store.calendars()) }) state.complete(day, id)
+                if (store.load().any { it.id == id && it.visible(day, store.calendars()) }) state.toggle(day, id)
             }
             RESET -> state.reset(day)
-            UNDO -> state.undo(day)
+            UNDO -> state.reset(day)
         }
-        refresh(context)
+        refresh(context, false)
     }
     companion object {
         private const val COMPLETE = "com.today.reminders.prototype.COMPLETE"
@@ -43,18 +43,35 @@ class ChecklistWidget : AppWidgetProvider() {
                 .putExtra("day", day.toString()).putExtra("id", id)
             return PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
-        fun refresh(context: Context) {
+        private var screenReceiver: android.content.BroadcastReceiver? = null
+        private fun watchScreen(context: Context) {
+            if (screenReceiver != null) return
+            val receiver = object : android.content.BroadcastReceiver() {
+                override fun onReceive(ctx: Context, intent: Intent) {
+                    if (intent.action == Intent.ACTION_SCREEN_OFF || intent.action == Intent.ACTION_USER_PRESENT) refresh(ctx)
+                }
+            }
+            val filter = android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT) }
+            val app = context.applicationContext
+            if (android.os.Build.VERSION.SDK_INT >= 33) app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            else app.registerReceiver(receiver, filter)
+            screenReceiver = receiver
+        }
+        fun refresh(context: Context, advance: Boolean = true) {
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(ComponentName(context, ChecklistWidget::class.java))
             if (ids.isEmpty()) return
             val day = LocalDate.now()
             val state = ChecklistState(context)
             val dashboard = SharedBoardCache(context).isDashboard()
+            watchScreen(context)
+            if (advance && !dashboard) state.advance(day)
+            val pending = state.pending(day)
             val store = Store(context)
             val completed = state.completed(day)
             val visible = if (dashboard) emptyList() else store.load().filter { it.visible(day, store.calendars()) }
             val remaining = visible.filterNot { it.id in completed }
-            val count = visible.size - remaining.size
+            val count = visible.count { it.id in completed || it.id in pending }
             for (widgetId in ids) {
                 val views = RemoteViews(context.packageName, R.layout.checklist_widget)
                 val height = manager.getAppWidgetOptions(widgetId).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 180)
@@ -62,14 +79,17 @@ class ChecklistWidget : AppWidgetProvider() {
                 views.removeAllViews(R.id.checklist_rows)
                 for (reminder in remaining.take(limit)) {
                     val row = RemoteViews(context.packageName, R.layout.checklist_row)
-                    row.setTextViewText(R.id.checklist_task, "☐  " + reminder.title)
+                    val checked = reminder.id in pending
+                    val label = android.text.SpannableString((if (checked) "☑  " else "☐  ") + reminder.title)
+                    if (checked) label.setSpan(android.text.style.StrikethroughSpan(), 3, label.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    row.setTextViewText(R.id.checklist_task, label)
                     row.setOnClickPendingIntent(R.id.checklist_task, action(context, day, COMPLETE, reminder.id))
                     views.addView(R.id.checklist_rows, row)
                 }
                 views.setTextViewText(R.id.checklist_status, when {
                     dashboard -> "Prototype is local only."
                     visible.isEmpty() -> "Nothing to remember today."
-                    remaining.isEmpty() -> "All done for today!"
+                    remaining.isEmpty() -> store.verse(day, true) ?: "All done for today!"
                     remaining.size > limit -> "$count done · ${remaining.size - limit} more below after ticking"
                     else -> "$count of ${visible.size} completed"
                 })
