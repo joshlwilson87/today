@@ -12,7 +12,10 @@ internal class ChecklistState(context: Context) {
     fun completed(day: LocalDate) = ids(day, "completed")
     fun pending(day: LocalDate) = ids(day, "pending")
     fun toggle(day: LocalDate, id: String) {
-        if (id in completed(day)) return
+        if (id in completed(day)) {
+            prefs.edit().putStringSet("completed", completed(day) - id).apply()
+            return
+        }
         val previous = pending(day)
         prefs.edit().putString("day", day.toString())
             .putStringSet("completed", completed(day))
